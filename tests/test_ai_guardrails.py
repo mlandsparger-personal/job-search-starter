@@ -243,6 +243,55 @@ class TestAntiHallucinationGuardrails(unittest.TestCase):
         self.assertIn("Apex Cloud", res["markdown"])
         self.assertIn("Built release quality gates", res["markdown"])
 
+    def test_tailor_ai_prompt_includes_passion_and_projects_context(self) -> None:
+        captured_prompt: dict = {}
+
+        def _fake_cli(prompt: str, timeout_sec: int = 85):
+            captured_prompt["text"] = prompt
+            return None
+
+        prof = dict(SYNTHETIC_PROFILE)
+        prof["passion_profile"] = {
+            "career_north_star": "Pair reliable automation with mission-driven pet care products.",
+            "domains": [
+                {
+                    "id": "dogs-pet-tech",
+                    "name": "Dogs & Pet Tech",
+                    "weight": 5,
+                    "enabled": True,
+                    "keywords": ["pet", "veterinary", "animal"],
+                }
+            ],
+            "watchlist": [],
+        }
+        resume_with_proj = SYNTHETIC_MASTER_RESUME.replace(
+            "## Education & Certifications",
+            "## Key Personal Projects\n\n### PawsTransit (pawstransit.example)\n- Built PWA for animal rescues and veterinary relays.\n\n## Education & Certifications",
+        )
+        with (
+            mock.patch.object(resume_tailor, "_load_profile_safe", return_value=prof),
+            mock.patch.object(resume_tailor, "_run_local_ai_cli", side_effect=_fake_cli),
+        ):
+            res = resume_tailor.tailor_resume_and_cover_letter(
+                company="VetCare Platform",
+                role="Quality Engineering Lead",
+                jd_text=(
+                    "Lead QA automation, Playwright E2E regression suites, CI/CD release verification, and integration "
+                    "testing for veterinary clinics and pet pharmacies nationwide."
+                ),
+                selected_track="qa-release-leadership-resume",
+                base_resume_md=resume_with_proj,
+                master_resume_md=resume_with_proj,
+                use_ai=True,
+            )
+
+        self.assertFalse(res["used_ai"])
+        prompt_txt = captured_prompt.get("text", "")
+        self.assertIn("CANDIDATE PASSION & DOMAIN ALIGNMENT CONTEXT:", prompt_txt)
+        self.assertIn("Dogs & Pet Tech", prompt_txt)
+        self.assertIn("Pair reliable automation with mission-driven pet care products.", prompt_txt)
+        self.assertIn("PawsTransit (pawstransit.example)", prompt_txt)
+
 
 class TestPromptInjectionAndPiiGuardrails(unittest.TestCase):
     def test_untrusted_text_sanitizer_strips_breakout_tags_and_control_chars(self) -> None:

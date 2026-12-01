@@ -570,7 +570,13 @@ def _extract_resume_career_facts(source_md: str) -> dict:
     exp_section = source_md
     if "## Professional Experience" in source_md:
         exp_section = source_md.split("## Professional Experience", 1)[1]
-    for stop_hdr in ("\n## Education", "\n## Key Personal Projects", "\n## Certifications"):
+    for stop_hdr in (
+        "\n## Education",
+        "\n## Key Personal Projects",
+        "\n## Innovation & Personal Projects",
+        "\n## Personal Projects",
+        "\n## Certifications",
+    ):
         if stop_hdr in exp_section:
             exp_section = exp_section.split(stop_hdr, 1)[0]
 
@@ -644,6 +650,242 @@ def _format_companies_phrase(companies: List[str], limit: int = 3) -> str:
     return ", ".join(picked[:-1]) + f", and {picked[-1]}"
 
 
+_PROJECT_STOPWORDS = frozenset(
+    {
+        "with", "that", "this", "from", "team", "work", "your", "across", "using",
+        "built", "designed", "driven", "into", "over", "role", "systems", "platform",
+        "software", "engineering", "engineer", "experience", "through", "between",
+    }
+)
+
+_CONCEPT_CLUSTERS = (
+    (
+        "mission",
+        ("pet", "pets", "veterinary", "vet", "animal", "animals", "shelter", "canine", "dog", "dogs", "feline", "rescue", "humane", "wildlife"),
+        ("animal", "veterinary", "pet", "shelter", "rescues", "rescue", "canine", "dog"),
+        8,
+    ),
+    (
+        "mission",
+        ("edtech", "k-12", "k12", "school", "district", "student", "classroom", "lms", "sis"),
+        ("edtech", "school", "student", "classroom", "learning", "curriculum"),
+        6,
+    ),
+    (
+        "mission",
+        ("outdoor", "camping", "campground", "rv", "trail", "trails", "conservation", "parks"),
+        ("outdoor", "trail", "trails", "conservation", "camping", "park"),
+        6,
+    ),
+    (
+        "engineering",
+        ("qa", "quality", "test", "testing", "playwright", "pytest", "automation", "release", "ci/cd", "guardrail", "guardrails", "eval", "evals", "agentic", "ai", "llm", "genai", "security", "observability", "sre", "integration", "integrations", "ats", "greenhouse", "ashby", "open-source", "open source"),
+        ("playwright", "unittest", "qa", "quality", "guardrail", "guardrails", "evals", "agentic", "ai", "ci", "ci/cd", "automation", "security", "open-source", "ats", "integrations", "workbench", "verification"),
+        2,
+    ),
+)
+
+
+def _kw_word_match(kw: str, text_low: str) -> bool:
+    clean = (kw or "").strip().lower()
+    if not clean or not text_low:
+        return False
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(clean)}(?![a-z0-9])", text_low))
+
+
+def _extract_personal_projects(source_md: str) -> List[dict]:
+    """Parse `### Project Title` entries and summaries from Personal Projects sections."""
+    m_sec = re.search(
+        r"(?im)^##\s+(Key Personal Projects|Innovation & Personal Projects|Personal Projects)\s*\n(.*?)(?=\n##\s+|\Z)",
+        source_md or "",
+        flags=re.S,
+    )
+    if not m_sec:
+        return []
+    section_body = m_sec.group(2).strip()
+    if not section_body:
+        return []
+
+    projects: List[dict] = []
+    for chunk in re.split(r"(?m)^(?=###\s+)", section_body):
+        block = chunk.strip()
+        if not block.startswith("### "):
+            continue
+        lines = block.splitlines()
+        title = re.sub(r"^###\s+", "", lines[0]).strip()
+        body_lines = [ln.strip() for ln in lines[1:] if ln.strip()]
+        summary_parts = [re.sub(r"^\s*(?:[-*]|\u2022)\s+", "", ln).strip() for ln in body_lines]
+        summary = " ".join(p for p in summary_parts if p)
+        projects.append(
+            {
+                "index": len(projects),
+                "title": title,
+                "raw_block": block,
+                "summary": summary,
+                "text_lower": f"{title}\n{summary}".lower(),
+            }
+        )
+    return projects
+
+
+def _match_passion_context(company: str, role: str, jd_text: str, profile: Optional[dict] = None) -> dict:
+    """Match target role/company/JD against `master/profile.json -> passion_profile`."""
+    prof = profile if isinstance(profile, dict) else _load_profile_safe()
+    pp = prof.get("passion_profile") if isinstance(prof, dict) else None
+    if not isinstance(pp, dict):
+        pp = {}
+
+    north_star = str(pp.get("career_north_star") or "").strip()
+    comp_low = (company or "").strip().lower()
+    combined_low = f"{company} {role}\n{jd_text}".lower()
+
+    watchlist_domain_id = ""
+    is_watchlist = False
+    for w in pp.get("watchlist") or []:
+        if not isinstance(w, dict) or w.get("enabled") is False:
+            continue
+        w_comp = str(w.get("company") or "").strip().lower()
+        if w_comp and comp_low and (w_comp == comp_low or w_comp in comp_low or comp_low in w_comp):
+            is_watchlist = True
+            watchlist_domain_id = str(w.get("domain_id") or "").strip()
+            break
+
+    best_dom: Optional[dict] = None
+    best_rank = (-1, -1, -1)
+    for dom in pp.get("domains") or []:
+        if not isinstance(dom, dict) or dom.get("enabled") is False:
+            continue
+        did = str(dom.get("id") or "").strip()
+        dname = str(dom.get("name") or did).strip()
+        try:
+            weight = int(dom.get("weight") or 3)
+        except Exception:
+            weight = 3
+        matched_kws: List[str] = []
+        for raw_kw in dom.get("keywords") or []:
+            kw = str(raw_kw or "").strip()
+            if kw and _kw_word_match(kw, combined_low):
+                matched_kws.append(kw)
+        is_wl_dom = bool(watchlist_domain_id and did == watchlist_domain_id)
+        if matched_kws or is_wl_dom:
+            rank = (1 if is_wl_dom else 0, len(matched_kws), weight)
+            if rank > best_rank:
+                best_rank = rank
+                best_dom = {
+                    "id": did,
+                    "name": dname,
+                    "weight": weight,
+                    "matched_keywords": matched_kws[:8],
+                }
+
+    return {
+        "career_north_star": north_star,
+        "matched_domain": best_dom,
+        "is_watchlist": is_watchlist,
+    }
+
+
+def _select_relevant_projects(projects: List[dict], role: str, jd_text: str, passion_ctx: dict) -> List[dict]:
+    """Score and rank personal projects against target role, JD, and matched passion domain."""
+    if not projects:
+        return []
+    dom = passion_ctx.get("matched_domain") or {}
+    dom_text = f"{dom.get('name', '')} {' '.join(dom.get('matched_keywords') or [])}"
+    target_low = f"{role} {jd_text} {dom_text}".lower()
+    target_tokens = {
+        t for t in re.findall(r"[a-z0-9][a-z0-9/+-]{2,}", target_low)
+        if len(t) >= 4 and t not in _PROJECT_STOPWORDS
+    }
+
+    ranked: List[dict] = []
+    for proj in projects:
+        p_low = proj["text_lower"]
+        p_tokens = {
+            t for t in re.findall(r"[a-z0-9][a-z0-9/+-]{2,}", p_low)
+            if len(t) >= 4 and t not in _PROJECT_STOPWORDS
+        }
+        overlap_hits = len(target_tokens & p_tokens)
+        score = min(6, overlap_hits)
+        mission_boost = 0
+        eng_boost = 0
+
+        for kind, target_terms, proj_terms, pts in _CONCEPT_CLUSTERS:
+            t_hits = sum(1 for t in target_terms if _kw_word_match(t, target_low))
+            p_hits = sum(1 for t in proj_terms if _kw_word_match(t, p_low))
+            if t_hits > 0 and p_hits > 0:
+                if kind == "mission":
+                    mission_boost = max(mission_boost, pts + min(4, t_hits))
+                else:
+                    eng_boost += min(8, min(t_hits, p_hits + 1) * pts)
+
+        total_score = score + mission_boost + eng_boost
+        match_kind = "mission" if mission_boost > 0 else ("engineering" if eng_boost >= 2 or total_score >= 3 else "general")
+        item = dict(proj)
+        item["relevance_score"] = total_score
+        item["match_kind"] = match_kind
+        ranked.append(item)
+
+    ranked.sort(key=lambda x: (-x["relevance_score"], x["index"]))
+    return ranked
+
+
+def _reorder_personal_projects_section(resume_md: str, ranked_projects: List[dict]) -> str:
+    """Place the highest-relevance personal project first when multiple projects exist."""
+    if len(ranked_projects) < 2 or ranked_projects[0].get("relevance_score", 0) <= 0:
+        return resume_md
+
+    pattern = re.compile(
+        r"(?im)^(##\s+(?:Key Personal Projects|Innovation & Personal Projects|Personal Projects)\s*\n)(.*?)(?=\n##\s+|\Z)",
+        flags=re.S,
+    )
+    m = pattern.search(resume_md)
+    if not m:
+        return resume_md
+
+    new_body = "\n" + "\n\n".join(p["raw_block"] for p in ranked_projects) + "\n"
+    return resume_md[: m.start(2)] + new_body + resume_md[m.end(2) :]
+
+
+def _build_passion_project_closing(
+    company: str,
+    role: str,
+    passion_ctx: dict,
+    ranked_projects: List[dict],
+    fallback: str,
+) -> str:
+    """Generate a natural domain/passion & personal-project closing sentence for the cover letter."""
+    dom = passion_ctx.get("matched_domain")
+    top_proj = ranked_projects[0] if ranked_projects and ranked_projects[0].get("relevance_score", 0) >= 3 else None
+    possessive = "'" if company.strip().endswith(("s", "S")) else "'s"
+
+    if top_proj and top_proj.get("match_kind") == "mission":
+        if dom:
+            return (
+                f"In addition, {company}{possessive} mission in **{dom['name']}** resonates deeply with me personally—"
+                f"outside of work, I designed and shipped **{top_proj['title']}**, bringing structured product engineering "
+                f"and reliable delivery to a mission I care deeply about."
+            )
+        return (
+            f"In addition, as a hands-on builder in the community (**{top_proj['title']}**), {company}{possessive} mission resonates "
+            f"strongly—I look forward to bringing client-first ownership and reliable execution to your team."
+        )
+
+    if top_proj and top_proj.get("match_kind") == "engineering":
+        return (
+            f"Outside of work, I also practice what I preach by building **{top_proj['title']}**, combining agentic AI "
+            f"workflows, automated release verification gates, and pragmatic systems architecture—craft I would bring "
+            f"directly to **{company}** as **{role}**."
+        )
+
+    if dom:
+        return (
+            f"Finally, {company}{possessive} focus in **{dom['name']}** aligns directly with the mission-driven teams I am targeting "
+            f"most—I would welcome the opportunity to bring both deep operational rigor and genuine domain enthusiasm to **{role}**."
+        )
+
+    return fallback
+
+
 def _build_heuristic_cover_paragraphs(
     company: str,
     role: str,
@@ -651,8 +893,10 @@ def _build_heuristic_cover_paragraphs(
     themes_phrase: str,
     jd_text: str,
     source_md: str,
+    passion_ctx: Optional[dict] = None,
+    ranked_projects: Optional[List[dict]] = None,
 ) -> Tuple[str, str, str]:
-    """Construct tailored cover-letter body paragraphs dynamically from source_md facts."""
+    """Construct tailored cover-letter body paragraphs dynamically from source_md facts, projects, and passion profile."""
     facts = _extract_resume_career_facts(source_md)
     recent_role = facts["recent_role"]
     recent_comp = facts["recent_company"]
@@ -660,11 +904,12 @@ def _build_heuristic_cover_paragraphs(
     earlier_companies = _format_companies_phrase(facts["companies"][1:] or facts["companies"][:2])
     all_companies = _format_companies_phrase(facts["companies"][:4])
 
-    proj_name = ""
-    if "## Key Personal Projects" in source_md:
-        m_proj = re.search(r"^###\s+([^\n]+)", source_md.split("## Key Personal Projects", 1)[1], re.M)
-        if m_proj:
-            proj_name = m_proj.group(1).strip()
+    p_ctx = passion_ctx if isinstance(passion_ctx, dict) else _match_passion_context(company, role, jd_text)
+    r_projs = (
+        ranked_projects
+        if ranked_projects is not None
+        else _select_relevant_projects(_extract_personal_projects(source_md), role, jd_text, p_ctx)
+    )
 
     bullets = facts["bullets"]
     if domain == "implementation":
@@ -685,12 +930,10 @@ def _build_heuristic_cover_paragraphs(
             f"Most recently as {recent_label}, I collaborated closely with engineering and operational stakeholders to improve "
             f"configuration reliability and automation readiness. "
         )
-        p3 = p3_core + (
-            f"In addition, as a hands-on builder in the community (**{proj_name}**), {company}'s mission resonates even more strongly—"
-            f"I look forward to bringing client-first ownership and scalable implementation discipline to your team."
-            if (proj_name and any(w in jd_text.lower() for w in ("pet", "veterinary", "animal", "community", "nonprofit")))
-            else f"What excites me most about **{company}** is the chance to bring this blend of client advocacy, deep technical troubleshooting, and structured execution directly to your team."
+        default_close = (
+            f"What excites me most about **{company}** is the chance to bring this blend of client advocacy, deep technical troubleshooting, and structured execution directly to your team."
         )
+        p3 = p3_core + _build_passion_project_closing(company, role, p_ctx, r_projs, default_close)
     elif domain == "qa":
         domain_kws = ("qa", "quality", "test", "automation", "release", "selenium", "playwright", "gate", "ci/cd")
         top_b = _pick_domain_bullets(bullets, domain_kws, limit=2)
@@ -704,10 +947,12 @@ def _build_heuristic_cover_paragraphs(
             else f"Across {earlier_companies}, I owned end-to-end test strategy, release sign-off, and automated verification suites "
             f"to accelerate shipping velocity without sacrificing production stability."
         )
-        p3 = (
+        p3_core = (
             (top_b[1] + " ") if len(top_b) > 1
             else f"Most recently as {recent_label}, I connected production telemetry, alerting governance, and automated quality validation. "
-        ) + f"I would welcome the opportunity to bring this quality-engineering rigor to **{company}** as **{role}**."
+        )
+        default_close = f"I would welcome the opportunity to bring this quality-engineering rigor to **{company}** as **{role}**."
+        p3 = p3_core + _build_passion_project_closing(company, role, p_ctx, r_projs, default_close)
     elif domain == "director":
         domain_kws = ("director", "led", "managed", "strategy", "compliance", "vendor", "infrastructure", "operations", "mentor")
         top_b = _pick_domain_bullets(bullets, domain_kws, limit=2)
@@ -721,10 +966,9 @@ def _build_heuristic_cover_paragraphs(
             else f"Across {all_companies}, I directed resilient infrastructure operations, compliance standards, vendor evaluations, and "
             f"cross-team technical delivery while mentoring engineers."
         )
-        p3 = (
-            f"Most recently as {recent_label}, I drove cross-team reliability standards, operational tooling, and stakeholder alignment. "
-            f"I look forward to bringing this people-first, accountable leadership to **{company}**."
-        )
+        p3_core = f"Most recently as {recent_label}, I drove cross-team reliability standards, operational tooling, and stakeholder alignment. "
+        default_close = f"I look forward to bringing this people-first, accountable leadership to **{company}**."
+        p3 = p3_core + _build_passion_project_closing(company, role, p_ctx, r_projs, default_close)
     else:
         domain_kws = ("cloud", "observability", "grafana", "datadog", "kubernetes", "aws", "sre", "gitops", "alert", "telemetry", "ai")
         top_b = _pick_domain_bullets(bullets, domain_kws, limit=2)
@@ -738,10 +982,12 @@ def _build_heuristic_cover_paragraphs(
             + ", "
             + (top_b[0][0].lower() + top_b[0][1:] if top_b else "I led production reliability, alerting governance, and scalable infrastructure automation.")
         )
-        p3 = (
+        p3_core = (
             (top_b[1] + " ") if len(top_b) > 1
             else f"Previously across {earlier_companies}, I owned CI/CD pipelines, Kubernetes operations, and zero-downtime cloud releases. "
-        ) + f"I am excited to bring this operational rigor and automation velocity to **{company}**."
+        )
+        default_close = f"I am excited to bring this operational rigor and automation velocity to **{company}**."
+        p3 = p3_core + _build_passion_project_closing(company, role, p_ctx, r_projs, default_close)
     return p1, p2, p3
 
 
@@ -753,10 +999,12 @@ def _deterministic_tailor(
     base_resume_md: str,
     master_resume_md: str,
 ) -> Tuple[str, str]:
-    """Build a clean, emoji-free, role-aligned resume and domain-specific cover letter without AI CLI."""
+    """Build a clean, emoji-free, role-aligned resume and domain/passion-aware cover letter without AI CLI."""
     source_md = base_resume_md or master_resume_md
     domain = _classify_role_domain(role, selected_track, jd_text)
     cand_name, contact_line, signoff_contact = _extract_contact_metadata(source_md)
+    passion_ctx = _match_passion_context(company, role, jd_text)
+    ranked_projects = _select_relevant_projects(_extract_personal_projects(source_md), role, jd_text, passion_ctx)
 
     # 1. Tailor Resume Headline & Clean Contact Line (zero emojis)
     clean_lines = _strip_emojis(source_md).splitlines()
@@ -798,7 +1046,11 @@ def _deterministic_tailor(
         reordered = "\n".join(item[2] for item in scored_bullets)
         tailored_resume = f"{before_comp}## Core Competencies\n\n{reordered}\n\n## Professional Experience{after_comp}"
 
-    # 2. Tailor Domain-Specific Cover Letter (never dumps CloudOps/LGTM boilerplate onto Implementation/QA roles)
+    # Put highest-relevance personal project first when multiple projects exist
+    if ranked_projects:
+        tailored_resume = _reorder_personal_projects_section(tailored_resume, ranked_projects)
+
+    # 2. Tailor Domain-, Passion- & Project-Aware Cover Letter
     today_str = datetime.date.today().strftime("%B %d, %Y")
     themes = _extract_jd_themes(role, jd_text)
     themes_phrase = ", ".join(themes[:3]) if themes else "cross-functional delivery, technical migrations, and operational excellence"
@@ -809,6 +1061,8 @@ def _deterministic_tailor(
         themes_phrase=themes_phrase,
         jd_text=jd_text,
         source_md=source_md,
+        passion_ctx=passion_ctx,
+        ranked_projects=ranked_projects,
     )
     header_block = f"# {cand_name}\n{contact_line}\n\n{today_str}\n\nHiring Team\n{company}\n\n**Re: {role}**\n\nDear {company} Hiring Team,\n"
     closing = (
@@ -839,12 +1093,32 @@ def tailor_resume_and_cover_letter(
     clean_jd = _clean_jd_body(jd_text)
 
     if use_ai and len(clean_jd) >= 120:
+        passion_ctx = _match_passion_context(company, role, clean_jd)
+        ranked_projects = _select_relevant_projects(_extract_personal_projects(base_md or master_md), role, clean_jd, passion_ctx)
+        matched_dom = passion_ctx.get("matched_domain")
+        dom_line = (
+            f"{matched_dom['name']} (weight {matched_dom['weight']}/5; matched: {', '.join(matched_dom['matched_keywords']) or 'watchlist company'})"
+            if matched_dom
+            else "None directly matched — keep focus on technical & customer impact"
+        )
+        proj_lines = "\n".join(
+            f"- {p['title']} (relevance {p['relevance_score']}, focus {p['match_kind']}): {p['summary'][:240]}"
+            for p in ranked_projects[:3]
+        ) or "None listed"
+
         prompt = f"""You are an executive resume & cover letter strategist customizing application materials for a specific job posting.
 
 TARGET APPLICATION:
 - Company: {company}
 - Role: {role}
 - Selected Track Focus: {selected_track}
+
+CANDIDATE PASSION & DOMAIN ALIGNMENT CONTEXT:
+- Career North Star: {passion_ctx.get('career_north_star') or 'Partner closely with customers and engineering to ship reliable products.'}
+- Matched Passion Domain: {dom_line}
+- Watchlist Target Company: {'Yes' if passion_ctx.get('is_watchlist') else 'No'}
+- Ranked Personal Projects from Master Resume:
+{proj_lines}
 
 JOB DESCRIPTION:
 {clean_jd[:7000]}
@@ -859,7 +1133,7 @@ CANONICAL SOURCE OF TRUTH (MASTER RESUME):
 {master_md[:7000]}
 
 NON-NEGOTIABLE GUARDRAILS:
-1. ZERO FABRICATION: ONLY cite employers, schools, titles, and date ranges present in the CANONICAL MASTER RESUME above. Never invent any employer, school, degree, metric, or date.
+1. ZERO FABRICATION: ONLY cite employers, schools, titles, projects, and date ranges present in the CANONICAL MASTER RESUME above. Never invent any employer, school, project, metric, or date.
 2. ZERO EMOJIS: Do not use any emoji characters anywhere in the resume or cover letter. Separate contact items with " · ".
 3. RESUME TAILORING FOR EXACT ROLE ({role}):
    - Keep Markdown sections cleanly structured:
@@ -872,9 +1146,9 @@ NON-NEGOTIABLE GUARDRAILS:
        `### <Role> | <Company – Location>`
        `<Date Range>`
        Follow each with concise, impact-focused bullets reframed to highlight the experience most relevant to {role} (e.g., if Implementation/Onboarding/Management: emphasize customer onboarding, migrations, coaching teams/contractors, escalation ownership, cross-functional alignment with Product/Engineering, and process playbooks while dialing back deep Kubernetes/Prometheus jargon; if SRE/CloudOps: emphasize telemetry, alert governance, GitOps, multi-cloud reliability; if QA: emphasize release gates, automation, test strategy).
-     - Preserve `## Key Personal Projects` (if present in Master Resume and relevant, keep concise 1 bullet) and `## Education & Certifications`.
+     - Preserve `## Key Personal Projects` (ordering the highest-relevance personal project first when applicable, keeping 1 concise truthful bullet per project) and `## Education & Certifications`.
 4. COVER LETTER TAILORING (240–320 words, modern executive tone, zero fluff):
-   - Format with `# <Name>`, `<Single contact line>`, today's date ({datetime.date.today().strftime("%B %d, %Y")}), `Hiring Team`, `{company}`, `**Re: {role}**`, `Dear {company} Hiring Team,`, 3 focused paragraphs addressing {company}'s actual mission/product and {role}'s specific responsibilities with 2–3 concrete truthful career examples (never dump unrelated observability boilerplate unless the role is CloudOps/SRE), and clean sign-off.
+   - Format with `# <Name>`, `<Single contact line>`, today's date ({datetime.date.today().strftime("%B %d, %Y")}), `Hiring Team`, `{company}`, `**Re: {role}**`, `Dear {company} Hiring Team,`, 3 focused paragraphs addressing {company}'s actual mission/product and {role}'s specific responsibilities with 2–3 concrete truthful career examples (never dump unrelated observability boilerplate unless the role is CloudOps/SRE), naturally weave in genuine domain passion and the highest-relevance personal project above when strongly aligned, and end with a clean sign-off.
 
 Return ONLY the two documents delimited exactly by these two markers and nothing else:
 ===RESUME_MD===

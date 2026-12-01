@@ -25,7 +25,7 @@ from gmail_sync import classify_email, match_email_to_existing_app  # noqa: E402
 from job_manager import analyze_fit  # noqa: E402
 from passion_scout import _is_valid_ats_token, _scrub_pii  # noqa: E402
 from resume_importer import MAX_UPLOAD_BYTES, import_resume_file  # noqa: E402
-from resume_tailor import validate_public_http_url  # noqa: E402
+from resume_tailor import tailor_resume_and_cover_letter, validate_public_http_url  # noqa: E402
 from server import _is_loopback_origin, resolve_safe_export_file  # noqa: E402
 from slack_notify import save_slack_config  # noqa: E402
 from unemployment_report import STATE_WORK_SEARCH_PRESETS, _sanitize_portal_url  # noqa: E402
@@ -208,6 +208,101 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "body": "Thank you for applying for a position with our company.\nhttps://otherco.wd1.myworkdayjobs.com/careers",
         }
         self.assertIsNone(match_email_to_existing_app(unrelated_msg, apps))
+
+    def test_tailor_uses_passion_profile_and_reorders_personal_projects(self) -> None:
+        synthetic_profile = {
+            "name": "Jordan Taylor",
+            "email": "jordan.taylor@example.org",
+            "phone": "555-234-5678",
+            "location": "Denver, CO (Remote)",
+            "passion_profile": {
+                "career_north_star": "Build reliable integrations and quality gates at mission-driven product companies.",
+                "domains": [
+                    {
+                        "id": "dogs-pet-tech",
+                        "name": "Dogs & Pet Tech",
+                        "weight": 5,
+                        "enabled": True,
+                        "keywords": ["pet", "veterinary", "animal", "dog", "canine"],
+                    },
+                    {
+                        "id": "rv-camping-outdoor",
+                        "name": "RV / Camping / Outdoor",
+                        "weight": 5,
+                        "enabled": True,
+                        "keywords": ["rv", "camping", "campground", "outdoor", "trails"],
+                    },
+                ],
+                "watchlist": [],
+            },
+        }
+        synthetic_resume = (
+            "# Jordan Taylor\n\n"
+            "**Quality Engineering & Systems Integration Leader**\n"
+            "Denver, CO (Remote) | 555-234-5678 | jordan.taylor@example.org\n\n"
+            "## Professional Summary\n\n"
+            "Quality and integration leader with 12+ years delivering Playwright automation, CI/CD release gates, and customer onboarding.\n\n"
+            "## Core Competencies\n\n"
+            "- **QA Automation:** Playwright E2E, CI/CD release gates, regression suites\n"
+            "- **Integrations:** SaaS customer onboarding, schema mapping, API troubleshooting\n\n"
+            "## Professional Experience\n\n"
+            "### Lead QA Engineer | Apex Cloud – Remote\n"
+            "2021 – Present\n\n"
+            "- Led automated release gates and customer integration verification.\n\n"
+            "## Key Personal Projects\n\n"
+            "### Open Workbench (github.com/example/open-workbench)\n"
+            "- Open-source Python career workbench featuring Playwright E2E tests, offline AI guardrail evals, pre-commit gates, and multi-ATS integrations.\n\n"
+            "### PawsTransit (pawstransit.example)\n"
+            "- Designed and shipped a PWA coordinating volunteer animal shelter rescues and veterinary transport relays.\n\n"
+            "## Education & Certifications\n\n"
+            "- B.S. Computer Information Systems — State University\n"
+        )
+
+        with mock.patch("resume_tailor._load_profile_safe", return_value=synthetic_profile):
+            # Case A: QA role at a veterinary/pet company -> prioritizes PawsTransit in resume & cover letter
+            pet_res = tailor_resume_and_cover_letter(
+                company="VetCare Platform",
+                role="QA Lead",
+                jd_text="Seeking a QA Lead to protect veterinary practice workflows and pet pharmacy integrations.",
+                selected_track="qa-release-leadership-resume",
+                base_resume_md=synthetic_resume,
+                master_resume_md=synthetic_resume,
+                use_ai=False,
+            )
+            self.assertIn("PawsTransit (pawstransit.example)", pet_res["cover_letter_md"])
+            self.assertIn("Dogs & Pet Tech", pet_res["cover_letter_md"])
+            self.assertLess(
+                pet_res["resume_md"].index("### PawsTransit"),
+                pet_res["resume_md"].index("### Open Workbench"),
+            )
+
+            # Case B: QA & Agentic AI role -> prioritizes Open Workbench in resume & cover letter
+            qa_res = tailor_resume_and_cover_letter(
+                company="MetricFlow SaaS",
+                role="Lead Quality Engineer",
+                jd_text="Own Playwright E2E automation, AI guardrail evals, and CI/CD release gates across our SaaS platform.",
+                selected_track="qa-release-leadership-resume",
+                base_resume_md=synthetic_resume,
+                master_resume_md=synthetic_resume,
+                use_ai=False,
+            )
+            self.assertIn("Open Workbench (github.com/example/open-workbench)", qa_res["cover_letter_md"])
+            self.assertLess(
+                qa_res["resume_md"].index("### Open Workbench"),
+                qa_res["resume_md"].index("### PawsTransit"),
+            )
+
+            # Case C: Implementation role in RV/Outdoor domain -> connects RV / Camping / Outdoor passion
+            rv_res = tailor_resume_and_cover_letter(
+                company="CampTrail Outdoor",
+                role="Implementation Manager",
+                jd_text="Lead customer onboarding and migrations for RV park and campground reservation operators.",
+                selected_track="edtech-integration-resume",
+                base_resume_md=synthetic_resume,
+                master_resume_md=synthetic_resume,
+                use_ai=False,
+            )
+            self.assertIn("RV / Camping / Outdoor", rv_res["cover_letter_md"])
 
 
 if __name__ == "__main__":
