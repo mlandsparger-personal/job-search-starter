@@ -578,7 +578,7 @@ def extract_company_and_role(subject: str, sender: str, body: str) -> Tuple[Opti
         return _clean_entity(m.group(2)), _clean_entity(m.group(1))
 
     m = re.search(
-        r"(?:thank you|thanks) for applying (?:to|at|with)\s+([A-Z][A-Za-z0-9 .,&_-]{1,40})(?:\s+for\s+(.+))?",
+        r"(?:thank you|thanks) for (?:applying|your application) (?:to|at|with)\s+([A-Z][A-Za-z0-9 .,&_-]{1,40})(?:\s+for\s+(.+))?",
         clean_subj,
         flags=re.IGNORECASE,
     )
@@ -652,6 +652,7 @@ def _extract_role_from_subject(subject: str) -> str:
 def _extract_role_from_body(body: str) -> str:
     for pattern in (
         r"application for the\s+([A-Z][A-Za-z0-9 ./,&()-]{3,75}?)\s+(?:job|position|role|opening)\b",
+        r"received your application for\s+(?:the\s+)?([A-Z][A-Za-z0-9 ./,&()-]{3,75}?)(?:\s+(?:position|role|job|opening)\b|\s+at\s+|[,!.\r\n])",
         r"applying\s+(?:for|to)\s+(?:the|our)\s+([A-Z][A-Za-z0-9 ./,&()-]{3,75}?)\s+(?:position|role|job|opening)\b",
         r"applying for the position of\s+([A-Z][A-Za-z0-9 ./,&()-]{3,75}?)\s+at\s+",
         r"applying to the\s+([A-Z][A-Za-z0-9 ./,&()-]{3,75}?)\s+position\b",
@@ -693,21 +694,41 @@ def _extract_job_url_from_email(sender: str, body: str, company: str = "") -> st
     return ""
 
 
+_BRAND_STOPWORDS = frozenset(
+    {
+        "inc", "llc", "corp", "group", "remote", "usa", "global", "tech",
+        "labs", "company", "solutions", "systems", "digital", "online", "media", "services",
+        "cloud", "smart", "first", "united", "national", "american", "modern", "future",
+        "prime", "enterprise", "enterprises", "innovations", "innovation", "technologies",
+        "technology", "software", "ventures", "international", "holdings", "partners",
+    }
+)
 _LEGAL_SUFFIX_RE = re.compile(
-    r"[\s,]+(?:group|inc\.?|llc|l\.l\.c\.|ltd\.?|corp\.?|corporation|company|co\.|holdings|partners)$",
+    r"[\s,]+(?:group|inc\.?|llc|l\.l\.c\.|ltd\.?|corp\.?|corporation|company|co\.|holdings|partners|"
+    r"innovations?|technologies|technology|solutions|systems|software|labs|enterprises?|ventures?|"
+    r"international|global|usa|us)$",
     flags=re.IGNORECASE,
 )
+
+
+def _company_stripped_variants(company: str) -> List[str]:
+    """Return progressive corporate-suffix-stripped variants of a company name when each base remains specific."""
+    cur = (company or "").strip()
+    variants: List[str] = []
+    while cur:
+        nxt = _LEGAL_SUFFIX_RE.sub("", cur).strip(" ,.-")
+        if not nxt or nxt == cur or len(nxt) < 5 or nxt.lower() in _BRAND_STOPWORDS:
+            break
+        variants.append(nxt)
+        cur = nxt
+    return variants
 
 
 def _strip_company_legal_suffix(company: str) -> str:
     """Strip trailing corporate/organizational suffixes when the remaining base name is specific enough."""
     cur = (company or "").strip()
-    while cur:
-        nxt = _LEGAL_SUFFIX_RE.sub("", cur).strip(" ,.-")
-        if not nxt or nxt == cur or len(nxt) < 5:
-            break
-        cur = nxt
-    return cur
+    variants = _company_stripped_variants(cur)
+    return variants[-1] if variants else cur
 
 
 def _extract_workday_tenant(job_url: str) -> str:
@@ -720,16 +741,19 @@ def _extract_workday_tenant(job_url: str) -> str:
     return m.group(1).lower() if m else ""
 
 
-_BRAND_STOPWORDS = frozenset(
-    {
-        "inc", "llc", "corp", "group", "remote", "usa", "global", "tech",
-        "labs", "company", "solutions", "systems", "digital", "online", "media", "services",
-    }
-)
 _SHARED_ATS_DOMAINS = (
     "greenhouse.io", "ashbyhq.com", "lever.co", "myworkdayjobs.com", "workday.com",
     "workable.com", "rippling.com", "linkedin.com", "indeed.com", "icims.com",
     "smartrecruiters.com", "bamboohr.com", "jobvite.com",
+    "paylocity.com", "recruitingbypaycor.com", "paycor.com", "applytojob.com",
+    "jazzhr.com", "careerpuck.com", "recruitee.com", "breezy.hr", "ultipro.com",
+    "ukg.net", "dayforcehcm.com", "taleo.net", "oraclecloud.com", "successfactors.com",
+    "adp.com", "paycomonline.net", "pinpointhq.com", "dover.com", "gem.com",
+    "teamtailor.com", "personio.de", "personio.com",
+    "jobicy.com", "edtechjobs.io", "edtechjobs.com", "remotive.com", "remoteok.com",
+    "weworkremotely.com", "arbeitnow.com", "wellfound.com", "builtin.com",
+    "glassdoor.com", "ziprecruiter.com", "dice.com", "monster.com",
+    "himalayas.app", "otta.com", "welcometothejungle.com",
 )
 
 
@@ -819,10 +843,10 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
 
         _add_alias(comp_low)
         _add_alias(comp_slug)
-        stripped_comp = _strip_company_legal_suffix(comp_low)
-        if stripped_comp and stripped_comp != comp_low:
-            _add_alias(stripped_comp)
-            _add_alias(re.sub(r"[^a-z0-9]+", "", stripped_comp))
+        for stripped_comp in _company_stripped_variants(comp_low):
+            if stripped_comp and stripped_comp != comp_low:
+                _add_alias(stripped_comp)
+                _add_alias(re.sub(r"[^a-z0-9]+", "", stripped_comp))
         for b_part in _extract_brand_parts(comp_low):
             _add_alias(b_part)
             _add_alias(re.sub(r"[^a-z0-9]+", "", b_part))

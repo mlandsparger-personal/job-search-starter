@@ -21,7 +21,12 @@ sys.path.insert(0, str(ROOT_DIR / "scripts"))
 sys.path.insert(0, str(ROOT_DIR / "dashboard"))
 
 from build_docs import build_single_markdown  # noqa: E402
-from gmail_sync import classify_email, match_email_to_existing_app  # noqa: E402
+from gmail_sync import (  # noqa: E402
+    _extract_custom_job_domain_alias,
+    classify_email,
+    extract_company_and_role,
+    match_email_to_existing_app,
+)
 from job_manager import analyze_fit  # noqa: E402
 from passion_scout import _is_valid_ats_token, _scrub_pii  # noqa: E402
 from question_crafter import (  # noqa: E402
@@ -383,6 +388,62 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertIsNotNone(matched)
         assert matched is not None
         self.assertEqual(matched["slug"], "trailmap-summit-qa")
+
+    def test_gmail_corporate_descriptor_suffix_and_shared_board_guard(self) -> None:
+        apps = [
+            {
+                "slug": "solaris-innovations-inc-tis",
+                "company": "Solaris Innovations Inc.",
+                "role": "Technical Integration Specialist",
+                "job_url": "https://jobicy.com/jobs/999-technical-integration-specialist",
+            },
+            {
+                "slug": "global-technologies-inc-sre",
+                "company": "Global Technologies Inc.",
+                "role": "Staff SRE",
+                "job_url": "https://boards.greenhouse.io/globaltechnologies/jobs/42",
+            },
+        ]
+        ashby_msg = {
+            "id": "ashby-solaris-1",
+            "from": "Solaris <no-reply@ashbyhq.com>",
+            "to": "candidate@example.org",
+            "subject": "Thank you for your application to Solaris",
+            "body": (
+                "Hi Candidate,\n\n"
+                "Thank you for your interest in Solaris! We wanted to let you know we "
+                "received your application for Technical Integration Specialist, and we are "
+                "delighted that you would consider joining our team."
+            ),
+        }
+        matched = match_email_to_existing_app(ashby_msg, apps)
+        self.assertIsNotNone(matched)
+        assert matched is not None
+        self.assertEqual(matched["slug"], "solaris-innovations-inc-tis")
+        self.assertEqual(
+            classify_email(ashby_msg["subject"], ashby_msg["from"], ashby_msg["body"]),
+            "confirmation",
+        )
+        self.assertEqual(
+            extract_company_and_role(ashby_msg["subject"], ashby_msg["from"], ashby_msg["body"]),
+            ("Solaris", "Technical Integration Specialist"),
+        )
+
+        over_stripped_msg = {
+            "id": "ashby-global-1",
+            "from": "Global <no-reply@ashbyhq.com>",
+            "to": "candidate@example.org",
+            "subject": "Thank you for your application to Global",
+            "body": "Thank you for your interest in Global!",
+        }
+        self.assertIsNone(match_email_to_existing_app(over_stripped_msg, apps))
+
+        for shared_url in (
+            "https://jobicy.com/jobs/999-technical-integration-specialist",
+            "https://recruiting.paylocity.com/recruiting/jobs/Details/123/Example-Inc/Role",
+            "https://acme.applytojob.com/apply/xyz/Role",
+        ):
+            self.assertEqual(_extract_custom_job_domain_alias(shared_url), [])
 
 
 if __name__ == "__main__":
