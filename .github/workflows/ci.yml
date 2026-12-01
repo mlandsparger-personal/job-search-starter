@@ -1,0 +1,63 @@
+name: Quality Gates & E2E CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  quality-gates:
+    name: Syntax, Unit, Security & AI Guardrail Evals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node 20 (for inline JS syntax checks)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run release quality gates (--fast)
+        run: python3 scripts/run_quality_gates.py --fast
+
+  playwright-e2e:
+    name: Playwright Browser E2E Suite
+    runs-on: ubuntu-latest
+    needs: quality-gates
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Playwright test runner
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium browser dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright browser E2E suite against ephemeral workspace
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

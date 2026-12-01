@@ -1,0 +1,14 @@
+{
+  "name": "job-search-command-center-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright browser E2E and release quality gate runners for Job Search Command Center.",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:gates": "python3 scripts/run_quality_gates.py --with-e2e",
+    "test:gates:fast": "python3 scripts/run_quality_gates.py --fast"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  }
+}

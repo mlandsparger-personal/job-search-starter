@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "Running pre-commit release quality gates..."
+python3 scripts/run_quality_gates.py --fast

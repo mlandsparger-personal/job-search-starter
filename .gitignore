@@ -1,0 +1,31 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+
+# macOS metadata
+.DS_Store
+
+# Runtime logs, secrets & OAuth tokens
+tracker/server.log
+tracker/sync_state.json
+tracker/oauth_token.json
+tracker/google_oauth_client.json
+tracker/slack_config.json
+tracker/discovered_jobs.json
+tracker/auth_secret.key
+tracker/quality_gate_status.json
+
+# Generated reports & compiled exports (rebuilt on demand)
+tracker/reports/
+master/exports/
+applications/*/exports/
+
+# Playwright E2E & Node devDependencies
+node_modules/
+package-lock.json
+playwright-report/
+test-results/

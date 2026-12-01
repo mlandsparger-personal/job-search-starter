@@ -1,0 +1,243 @@
+{
+  "candidate": {
+    "name": "Your Name",
+    "email": "your.email@example.com",
+    "phone": "555-000-0000",
+    "location": "City, State (Remote)",
+    "linkedin": "https://www.linkedin.com/in/your-profile",
+    "github": "https://github.com/your-username",
+    "portfolio": ""
+  },
+  "google_drive": {
+    "master_resume_doc_id": "",
+    "master_resume_url": "",
+    "target_drive_folder_id": "",
+    "apps_script_webhook_url": ""
+  },
+  "search_preferences": {
+    "target_roles": [
+      "Staff SRE / CloudOps Engineer",
+      "Quality Engineering Lead",
+      "Solutions Engineer"
+    ],
+    "work_arrangements": [
+      "Remote",
+      "Hybrid"
+    ],
+    "locations": [
+      "United States",
+      "Remote"
+    ],
+    "min_base_salary": 120000,
+    "industries_of_interest": [
+      "Cloud & Developer Tools",
+      "EdTech & Learning Systems",
+      "Climate & Sustainability",
+      "Outdoor & Connected Apps"
+    ]
+  },
+  "standard_application_answers": {
+    "work_authorization": "Authorized to work in the United States for any employer",
+    "requires_sponsorship": "No",
+    "willing_to_relocate": "No (Prefer Remote)",
+    "earliest_start_date": "Immediately"
+  },
+  "notifications": {
+    "slack_webhook_url": "",
+    "gmail_poll_interval_minutes": 10
+  },
+  "work_search_reporting": {
+    "state": "US",
+    "agency_name": "State Unemployment Insurance Work Search",
+    "agency_short": "UI Work Search",
+    "portal_url": "",
+    "portal_label": "State UI Portal",
+    "weekly_quota": 3,
+    "week_window_label": "Sun\u2013Sat",
+    "contact_methods": {
+      "website": "Completed application through company website",
+      "email": "Emailed resume and/or application to company representative",
+      "other": "Other -- requires text"
+    },
+    "result_labels": {
+      "offer": "Job Offered",
+      "interview": "Interview",
+      "filled": "Position Filled",
+      "rejected": "Other -- requires text",
+      "waiting": "Still Waiting"
+    }
+  },
+  "passion_profile": {
+    "career_north_star": "Partner closely with customers and engineering teams to lead technical implementations, solutions architecture, reliability, or quality engineering at a mission-aligned company.",
+    "preferred_role_archetypes": [
+      "Solutions Engineer",
+      "Implementation Lead",
+      "Staff SRE / CloudOps Engineer",
+      "Quality Engineering Lead",
+      "Systems Integration Architect",
+      "Customer Onboarding Lead"
+    ],
+    "deprioritized_role_archetypes": [
+      "Tier 1 Support",
+      "Help Desk",
+      "Account Executive",
+      "SDR"
+    ],
+    "excluded_industries": [
+      "gambling",
+      "betting",
+      "casino",
+      "sportsbook"
+    ],
+    "benchmark_slugs": [],
+    "min_base_salary": 120000,
+    "allow_mission_below_floor": true,
+    "mission_floor_salary": 100000,
+    "daily_digest": {
+      "enabled": true,
+      "time_local": "07:30",
+      "min_priority_score": 62,
+      "max_items": 5
+    },
+    "domains": [
+      {
+        "id": "cloud-devtools",
+        "name": "Cloud & Developer Tools",
+        "weight": 5,
+        "enabled": true,
+        "keywords": [
+          "observability",
+          "kubernetes",
+          "cloudops",
+          "sre",
+          "grafana",
+          "opentelemetry",
+          "devtools",
+          "infrastructure",
+          "automation"
+        ]
+      },
+      {
+        "id": "edtech-learning",
+        "name": "EdTech & Learning Systems",
+        "weight": 5,
+        "enabled": true,
+        "keywords": [
+          "edtech",
+          "k-12",
+          "learning",
+          "lms",
+          "sis",
+          "oneroster",
+          "classroom",
+          "education",
+          "student"
+        ]
+      },
+      {
+        "id": "climate-sustainability",
+        "name": "Climate & Sustainability",
+        "weight": 4,
+        "enabled": true,
+        "keywords": [
+          "climate",
+          "sustainability",
+          "clean energy",
+          "grid",
+          "conservation",
+          "earth",
+          "satellite",
+          "carbon"
+        ]
+      },
+      {
+        "id": "outdoor-consumer-tech",
+        "name": "Outdoor & Connected Apps",
+        "weight": 4,
+        "enabled": true,
+        "keywords": [
+          "outdoor",
+          "trails",
+          "maps",
+          "gps",
+          "recreation",
+          "fitness",
+          "athlete",
+          "wearable"
+        ]
+      }
+    ],
+    "watchlist": [
+      {
+        "company": "Grafana Labs",
+        "ats": "greenhouse",
+        "token": "grafanalabs",
+        "domain_id": "cloud-devtools",
+        "enabled": true
+      },
+      {
+        "company": "Datadog",
+        "ats": "greenhouse",
+        "token": "datadog",
+        "domain_id": "cloud-devtools",
+        "enabled": true
+      },
+      {
+        "company": "PostHog",
+        "ats": "ashby",
+        "token": "posthog",
+        "domain_id": "cloud-devtools",
+        "enabled": true
+      },
+      {
+        "company": "Clever",
+        "ats": "greenhouse",
+        "token": "clever",
+        "domain_id": "edtech-learning",
+        "enabled": true
+      },
+      {
+        "company": "Instructure",
+        "ats": "ashby",
+        "token": "instructure",
+        "domain_id": "edtech-learning",
+        "enabled": true
+      },
+      {
+        "company": "Khan Academy",
+        "ats": "greenhouse",
+        "token": "khanacademy",
+        "domain_id": "edtech-learning",
+        "enabled": true
+      },
+      {
+        "company": "onX",
+        "ats": "greenhouse",
+        "token": "onxmaps",
+        "domain_id": "outdoor-consumer-tech",
+        "enabled": true
+      },
+      {
+        "company": "Strava",
+        "ats": "ashby",
+        "token": "strava",
+        "domain_id": "outdoor-consumer-tech",
+        "enabled": true
+      },
+      {
+        "company": "Planet Labs",
+        "ats": "greenhouse",
+        "token": "planetlabs",
+        "domain_id": "climate-sustainability",
+        "enabled": true
+      },
+      {
+        "company": "Watershed",
+        "ats": "greenhouse",
+        "token": "watershed",
+        "domain_id": "climate-sustainability",
+        "enabled": true
+      }
+    ]
+  }
+}
