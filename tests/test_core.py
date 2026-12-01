@@ -24,6 +24,11 @@ from build_docs import build_single_markdown  # noqa: E402
 from gmail_sync import classify_email, match_email_to_existing_app  # noqa: E402
 from job_manager import analyze_fit  # noqa: E402
 from passion_scout import _is_valid_ats_token, _scrub_pii  # noqa: E402
+from question_crafter import (  # noqa: E402
+    _detect_product_audit_target,
+    _extract_resume_context,
+    _synthesize_structured_answer,
+)
 from resume_importer import MAX_UPLOAD_BYTES, import_resume_file  # noqa: E402
 from resume_tailor import tailor_resume_and_cover_letter, validate_public_http_url  # noqa: E402
 from server import _is_loopback_origin, resolve_safe_export_file  # noqa: E402
@@ -303,6 +308,81 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 use_ai=False,
             )
             self.assertIn("RV / Camping / Outdoor", rv_res["cover_letter_md"])
+
+    def test_question_crafter_extracts_experience_bullets_and_product_audit(self) -> None:
+        sample_resume = (
+            "# Jordan Taylor\n\n"
+            "## Core Competencies\n\n"
+            "- **Skill Category Placeholder:** Selenium, Gauge, Jira, Confluence, Postman, Swagger\n\n"
+            "## Professional Experience\n\n"
+            "### Lead QA Engineer | Apex Cloud – Remote\n"
+            "2022 – Present\n\n"
+            "- Automated end-to-end API and mobile release gates cutting escaped production defects by 45%.\n\n"
+            "## Key Personal Projects\n\n"
+            "### PawsTransit (pawstransit.example)\n"
+            "- Built GPS route-mapping and offline-first sync PWA for volunteer animal rescues.\n"
+        )
+        ctx = _extract_resume_context(sample_resume)
+        self.assertEqual(len(ctx["bullets"]), 1)
+        self.assertNotIn("Skill Category Placeholder", ctx["bullets"][0])
+        self.assertIn("Automated end-to-end API", ctx["bullets"][0])
+        self.assertEqual(
+            _detect_product_audit_target("What are the biggest quality issues with TrailRunner right now?", "Outdoor Co", ""),
+            "TrailRunner",
+        )
+        rec, concise = _synthesize_structured_answer(
+            company="Outdoor Co",
+            role="QA Automation Engineer",
+            question="What are the biggest quality issues with TrailRunner right now?",
+            style="both",
+            jd_text="Seeking QA Automation Engineer for GPS simulation and CI/CD test automation.",
+            matched_keywords=["gps", "ci/cd"],
+            resume_text=sample_resume,
+            candidate_context="I have no experience with TrailRunner yet — research current issues",
+            research_data={
+                "mode": "product_audit",
+                "product": "TrailRunner",
+                "findings": [
+                    {"source": "reddit.com", "snippet": "Users report lost runs and broken watch sync after background battery optimization."}
+                ],
+                "notes": ["[reddit.com] Users report lost runs and broken watch sync."],
+            },
+            ranked_projects=[
+                {"title": "PawsTransit (pawstransit.example)", "relevance_score": 5, "summary": "GPS route-mapping & offline sync"}
+            ],
+        )
+        self.assertIn("Full transparency:", rec)
+        self.assertIn("TrailRunner", rec)
+        self.assertIn("lost runs and broken watch sync", rec)
+        self.assertIn("PawsTransit (pawstransit.example)", rec)
+        self.assertIn("TrailRunner", concise)
+
+    def test_gmail_multi_brand_slash_and_domain_matching(self) -> None:
+        apps = [
+            {
+                "slug": "acme-cloud-sre",
+                "company": "Acme Cloud",
+                "role": "Staff SRE",
+                "job_url": "https://boards.greenhouse.io/acmecloud/jobs/12345",
+            },
+            {
+                "slug": "trailmap-summit-qa",
+                "company": "TrailMap / Summit",
+                "role": "QA Automation Engineer",
+                "job_url": "https://www.summitinc.example/openings?gh_jid=999",
+            },
+        ]
+        msg = {
+            "id": "gh-multi-1",
+            "from": "no-reply@us.greenhouse-mail.io",
+            "to": "candidate@example.org",
+            "subject": "Thank you for applying to Summit",
+            "body": "Thank you for your application for QA Automation Engineer at Summit!",
+        }
+        matched = match_email_to_existing_app(msg, apps)
+        self.assertIsNotNone(matched)
+        assert matched is not None
+        self.assertEqual(matched["slug"], "trailmap-summit-qa")
 
 
 if __name__ == "__main__":

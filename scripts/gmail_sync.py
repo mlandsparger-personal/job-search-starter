@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -719,6 +720,61 @@ def _extract_workday_tenant(job_url: str) -> str:
     return m.group(1).lower() if m else ""
 
 
+_BRAND_STOPWORDS = frozenset(
+    {
+        "inc", "llc", "corp", "group", "remote", "usa", "global", "tech",
+        "labs", "company", "solutions", "systems", "digital", "online", "media", "services",
+    }
+)
+_SHARED_ATS_DOMAINS = (
+    "greenhouse.io", "ashbyhq.com", "lever.co", "myworkdayjobs.com", "workday.com",
+    "workable.com", "rippling.com", "linkedin.com", "indeed.com", "icims.com",
+    "smartrecruiters.com", "bamboohr.com", "jobvite.com",
+)
+
+
+def _extract_brand_parts(company: str) -> List[str]:
+    """Extract distinct sub-brand names from multi-brand labels like 'Brand A / Brand B' or 'App (ParentCo)'."""
+    parts: List[str] = []
+    seen = set()
+    for raw_part in re.split(r"[/|()]+", company or ""):
+        clean = raw_part.strip(" ,.-").lower()
+        if not clean or len(clean) < 4 or clean in _BRAND_STOPWORDS:
+            continue
+        if clean not in seen:
+            seen.add(clean)
+            parts.append(clean)
+        stripped = _strip_company_legal_suffix(clean).lower()
+        if stripped and len(stripped) >= 4 and stripped not in _BRAND_STOPWORDS and stripped not in seen:
+            seen.add(stripped)
+            parts.append(stripped)
+    return parts
+
+
+def _extract_custom_job_domain_alias(job_url: str) -> List[str]:
+    """Extract company domain slug aliases from custom career URLs (e.g., https://www.outsideinc.com -> outsideinc, outside)."""
+    raw = (job_url or "").strip()
+    if not raw:
+        return []
+    try:
+        host = (urllib.parse.urlparse(raw).hostname or "").lower()
+    except Exception:
+        return []
+    if not host or any(host == d or host.endswith("." + d) for d in _SHARED_ATS_DOMAINS):
+        return []
+    labels = [lbl for lbl in host.split(".") if lbl and lbl not in ("www", "careers", "jobs", "apply", "boards")]
+    if len(labels) < 2:
+        return []
+    reg_label = labels[-2]
+    if len(reg_label) < 4 or reg_label in _BRAND_STOPWORDS or reg_label in ("com", "org", "net", "edu", "gov"):
+        return []
+    aliases = [reg_label]
+    for suf in ("inc", "corp", "co"):
+        if reg_label.endswith(suf) and len(reg_label) - len(suf) >= 4:
+            aliases.append(reg_label[: -len(suf)])
+    return aliases
+
+
 def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional[dict]:
     """Return the matching application dict if the email belongs to a tracked job."""
     subject = (msg.get("subject") or "").lower()
@@ -767,12 +823,17 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         if stripped_comp and stripped_comp != comp_low:
             _add_alias(stripped_comp)
             _add_alias(re.sub(r"[^a-z0-9]+", "", stripped_comp))
+        for b_part in _extract_brand_parts(comp_low):
+            _add_alias(b_part)
+            _add_alias(re.sub(r"[^a-z0-9]+", "", b_part))
 
         for prefix in ("with", "get", "use", "try", "join", "go", "hey", "hello", "meet"):
             if comp_slug.startswith(prefix) and len(comp_slug) - len(prefix) >= 4:
                 _add_alias(comp_slug[len(prefix):])
 
         job_url_str = (app.get("job_url") or "").strip()
+        for dom_alias in _extract_custom_job_domain_alias(job_url_str):
+            _add_alias(dom_alias)
         wd_tenant = _extract_workday_tenant(job_url_str)
         if wd_tenant:
             _add_alias(wd_tenant)
@@ -930,6 +991,9 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
         stripped_c = _strip_company_legal_suffix(company)
         if stripped_c and stripped_c.lower() != company.lower() and f'"{stripped_c}"' not in comp_terms:
             comp_terms.append(f'"{stripped_c}"')
+        for b_part in _extract_brand_parts(company):
+            if f'"{b_part}"' not in comp_terms:
+                comp_terms.append(f'"{b_part}"')
         wd_t = _extract_workday_tenant(app.get("job_url") or "")
         if wd_t and len(wd_t) >= 4 and f'"{wd_t}"' not in comp_terms:
             comp_terms.append(f'"{wd_t}"')

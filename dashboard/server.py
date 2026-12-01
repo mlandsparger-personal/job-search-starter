@@ -1389,7 +1389,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 slug = path.split("/api/app/", 1)[1].rsplit("/craft-answer", 1)[0].strip("/")
                 question = (body.get("question") or "").strip()
                 style = (body.get("style") or "both").strip()
-                res = craft_application_answer(slug=slug, question=question, style=style, save_to_qa_file=True)
+                candidate_context = str(body.get("candidate_context") or "").strip()
+                use_web_research = True if body.get("use_web_research") is None else bool(body.get("use_web_research"))
+                res = craft_application_answer(
+                    slug=slug,
+                    question=question,
+                    style=style,
+                    save_to_qa_file=True,
+                    candidate_context=candidate_context,
+                    use_web_research=use_web_research,
+                )
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return
 

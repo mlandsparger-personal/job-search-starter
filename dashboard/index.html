@@ -2073,11 +2073,14 @@
           </div>
         </h3>
         <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
-          Paste any custom screening or essay question below to generate a tailored response grounded in your V3 resume, STAR stories, and this job description (automatically saved to <code>qa-responses.md</code>).
+          Paste any custom screening or essay question below to generate a tailored response grounded in your resume, accomplishments, company research, personal projects, and optional live web research (automatically saved to <code>qa-responses.md</code>).
         </div>
         <div style="display:flex;gap:10px;align-items:stretch;flex-wrap:wrap;">
-          <textarea id="customAppQuestionInput" style="flex:1;min-width:280px;min-height:68px;max-height:140px;" placeholder="Paste the application question here..."></textarea>
-          <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:220px;">
+          <div style="flex:1;min-width:280px;display:flex;flex-direction:column;gap:8px;">
+            <textarea id="customAppQuestionInput" style="width:100%;min-height:68px;max-height:140px;" placeholder="Paste the application question here..."></textarea>
+            <input id="customAppQuestionContext" type="text" style="width:100%;" placeholder="Optional context or constraints (e.g., Haven't used this app — research current bugs; emphasize Playwright; max 500 chars)" />
+          </div>
+          <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:230px;">
             <div>
               <label style="display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px;font-weight:600;text-transform:uppercase;">Response Length / Style</label>
               <select id="customAppQuestionStyle" style="width:100%;">
@@ -2086,6 +2089,10 @@
                 <option value="concise">Short &amp; Punchy (2 Paragraphs)</option>
               </select>
             </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-secondary);cursor:pointer;">
+              <input type="checkbox" id="customAppQuestionWebResearch" checked />
+              <span>Live web research on product / question</span>
+            </label>
             <button onclick="submitCustomAppQuestion()" id="btnCraftAnswer" style="width:100%;justify-content:center;">Craft Tailored Answer</button>
           </div>
         </div>
@@ -6671,6 +6678,7 @@
         const qRes = document.getElementById("customAppQuestionResult");
         if (qRes) qRes.style.display = "none";
         setElVal("customAppQuestionInput", "");
+        setElVal("customAppQuestionContext", "");
 
         const emailBtn = document.getElementById("btnOpenEmailModal");
         if (emailBtn) {
@@ -6734,10 +6742,14 @@
     async function submitCustomAppQuestion() {
       if (!CURRENT_SLUG) return;
       const inp = document.getElementById("customAppQuestionInput");
+      const ctxInp = document.getElementById("customAppQuestionContext");
+      const webChk = document.getElementById("customAppQuestionWebResearch");
       const styleSel = document.getElementById("customAppQuestionStyle");
       const btn = document.getElementById("btnCraftAnswer");
       const outBox = document.getElementById("customAppQuestionResult");
       const question = (inp.value || "").trim();
+      const candidateContext = (ctxInp && ctxInp.value || "").trim();
+      const useWebResearch = webChk ? Boolean(webChk.checked) : true;
       const style = (styleSel && styleSel.value) || "both";
 
       if (!question) {
@@ -6747,14 +6759,19 @@
       }
 
       btn.disabled = true;
-      btn.textContent = "Crafting Answer...";
-      notify("Crafting tailored response from your V3 resume & job description...");
+      btn.textContent = useWebResearch ? "Researching & Crafting..." : "Crafting Answer...";
+      notify("Crafting tailored response from your resume, accomplishments, company research & web signals...");
 
       try {
         const res = await apiFetch(`/api/app/${CURRENT_SLUG}/craft-answer`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question, style })
+          body: JSON.stringify({
+            question,
+            style,
+            candidate_context: candidateContext,
+            use_web_research: useWebResearch
+          })
         });
         const data = await res.json();
         if (!data.ok) {
@@ -6770,13 +6787,30 @@
         const recText = data.recommended_answer || "";
         const conText = data.concise_answer || "";
         const aiText = data.ai_answer || "";
+        const groundedPrompt = data.grounded_prompt || "";
+        const modeBadge = data.used_gemini_cli
+          ? `<span class="badge good">Local AI CLI</span>`
+          : `<span class="badge ${data.ai_status === "guardrail_rejected" || data.ai_status === "cli_error" ? "warn" : "blue"}">Deterministic Mode</span>`;
+        const aiNoteHtml = data.ai_note
+          ? `<span style="font-size:11.5px;color:var(--muted);">${escapeHtml(data.ai_note)}</span>`
+          : "";
+        const promptBtnHtml = groundedPrompt
+          ? `<button class="chip" id="btnCopyGroundedPrompt" title="Copy full web-researched, guardrail-fenced prompt for any external AI chat">${uiIcon("copy", true)} <span>Copy Grounded Prompt</span></button>`
+          : "";
 
         outBox.style.display = "flex";
         if (aiText) {
           outBox.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-              <span style="font-size:12px;font-weight:600;color:var(--success);display:inline-flex;align-items:center;gap:6px;">${uiIcon("check", true)} Saved to Application Q&amp;A (<code>qa-responses.md</code>)</span>
-              <button class="secondary" id="btnCopyAiAns">${uiIcon("copy", true)} <span>Copy Full Response</span></button>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:12px;font-weight:600;color:var(--success);display:inline-flex;align-items:center;gap:6px;">${uiIcon("check", true)} Saved to <code>qa-responses.md</code></span>
+                ${modeBadge}
+                ${aiNoteHtml}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${promptBtnHtml}
+                <button class="secondary" id="btnCopyAiAns">${uiIcon("copy", true)} <span>Copy Full Response</span></button>
+              </div>
             </div>
             <div class="md-preview" style="max-height:340px;">${renderMarkdownToHtml(aiText)}</div>
           `;
@@ -6787,8 +6821,13 @@
         } else {
           outBox.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-              <span style="font-size:12px;font-weight:600;color:var(--success);display:inline-flex;align-items:center;gap:6px;">${uiIcon("check", true)} Saved 2 Tailored Options to <code>qa-responses.md</code></span>
-              <div style="display:flex;gap:8px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:12px;font-weight:600;color:var(--success);display:inline-flex;align-items:center;gap:6px;">${uiIcon("check", true)} Saved 2 Tailored Options to <code>qa-responses.md</code></span>
+                ${modeBadge}
+                ${aiNoteHtml}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${promptBtnHtml}
                 <button class="secondary" id="btnCopyOpt1">${uiIcon("copy", true)} <span>Copy Option 1</span></button>
                 <button class="secondary" id="btnCopyOpt2">${uiIcon("copy", true)} <span>Copy Option 2</span></button>
               </div>
@@ -6813,12 +6852,23 @@
             notify("Copied Option 2 (Shorter) to clipboard!");
           };
         }
+        const promptBtn = document.getElementById("btnCopyGroundedPrompt");
+        if (promptBtn) {
+          promptBtn.onclick = () => {
+            navigator.clipboard.writeText(groundedPrompt);
+            notify("Copied grounded, guardrail-fenced prompt — paste into any AI chat!");
+          };
+        }
         const notes = data.research_notes || [];
         if (notes.length) {
           const notesDiv = document.createElement("div");
+          notesDiv.id = "qaResearchSignalsBox";
           notesDiv.className = "card-surface";
           notesDiv.style.cssText = "font-size:12px;color:var(--text-secondary);";
-          notesDiv.innerHTML = `<div style="font-size:10.5px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:5px;">Best-Practice Research &amp; What Interviewers Look For</div>` +
+          const hdrTitle = data.research_mode === "product_audit" && data.research_product
+            ? `Live Product Research Signals — ${escapeHtml(data.research_product)}`
+            : "Best-Practice Research &amp; What Interviewers Look For";
+          notesDiv.innerHTML = `<div style="font-size:10.5px;font-weight:700;color:var(--muted);text-transform:uppercase;margin-bottom:5px;">${hdrTitle}</div>` +
             notes.map(n => `<div style="margin-bottom:4px;line-height:1.45;">• ${escapeHtml(n)}</div>`).join("");
           outBox.appendChild(notesDiv);
         }
