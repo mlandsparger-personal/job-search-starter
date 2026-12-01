@@ -692,6 +692,33 @@ def _extract_job_url_from_email(sender: str, body: str, company: str = "") -> st
     return ""
 
 
+_LEGAL_SUFFIX_RE = re.compile(
+    r"[\s,]+(?:group|inc\.?|llc|l\.l\.c\.|ltd\.?|corp\.?|corporation|company|co\.|holdings|partners)$",
+    flags=re.IGNORECASE,
+)
+
+
+def _strip_company_legal_suffix(company: str) -> str:
+    """Strip trailing corporate/organizational suffixes when the remaining base name is specific enough."""
+    cur = (company or "").strip()
+    while cur:
+        nxt = _LEGAL_SUFFIX_RE.sub("", cur).strip(" ,.-")
+        if not nxt or nxt == cur or len(nxt) < 5:
+            break
+        cur = nxt
+    return cur
+
+
+def _extract_workday_tenant(job_url: str) -> str:
+    """Extract the Workday subdomain tenant from `<tenant>.wdN.myworkdayjobs.com` URLs."""
+    m = re.search(
+        r"https?://([a-z0-9][a-z0-9-]{2,40})\.wd\d+\.myworkdayjobs\.com",
+        job_url or "",
+        flags=re.IGNORECASE,
+    )
+    return m.group(1).lower() if m else ""
+
+
 def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional[dict]:
     """Return the matching application dict if the email belongs to a tracked job."""
     subject = (msg.get("subject") or "").lower()
@@ -707,6 +734,13 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         flags=re.I | re.S,
     )
     sender_display = re.sub(r"<[^>]+>", "", sender).strip()
+    wd_sender_m = re.search(
+        r"([a-z0-9._%+-]+)@(?:myworkday\.com|myworkdayjobs\.com|workday\.com)\b",
+        sender,
+    )
+    wd_sender_local = re.sub(r"[^a-z0-9]+", "", wd_sender_m.group(1)) if wd_sender_m else ""
+    if wd_sender_local in ("noreply", "donotreply", "notifications"):
+        wd_sender_local = ""
 
     best_app: Optional[dict] = None
     best_score = 0
@@ -729,11 +763,21 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
 
         _add_alias(comp_low)
         _add_alias(comp_slug)
+        stripped_comp = _strip_company_legal_suffix(comp_low)
+        if stripped_comp and stripped_comp != comp_low:
+            _add_alias(stripped_comp)
+            _add_alias(re.sub(r"[^a-z0-9]+", "", stripped_comp))
+
         for prefix in ("with", "get", "use", "try", "join", "go", "hey", "hello", "meet"):
             if comp_slug.startswith(prefix) and len(comp_slug) - len(prefix) >= 4:
                 _add_alias(comp_slug[len(prefix):])
 
         job_url_str = (app.get("job_url") or "").strip()
+        wd_tenant = _extract_workday_tenant(job_url_str)
+        if wd_tenant:
+            _add_alias(wd_tenant)
+            _add_alias(re.sub(r"[^a-z0-9]+", "", wd_tenant))
+
         if job_url_str:
             m_board = re.search(
                 r"(?:jobs\.ashbyhq\.com|(?:job-boards|boards)\.greenhouse\.io|apply\.workable\.com|jobs\.lever\.co|ats\.rippling\.com)/([a-z0-9][a-z0-9-]{2,40})",
@@ -751,15 +795,20 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
                             _add_alias(b_clean[len(prefix):])
 
         alias_patterns = [(al, r"\b" + re.escape(al) + r"\b") for al in comp_aliases]
+        compact_aliases = {re.sub(r"[^a-z0-9]+", "", al) for al in comp_aliases if len(re.sub(r"[^a-z0-9]+", "", al)) >= 4}
         score = 0
         # 1. Company name/alias in Subject or Sender display name (strongest signal)
         if any(re.search(pat, subject) for _, pat in alias_patterns):
             score += 10
         if any(re.search(pat, sender_display) or re.search(pat, to_addr) for _, pat in alias_patterns):
             score += 10
-        # 2. Company domain in sender email (skip shared ATS domains like @ashbyhq.com)
+        # 2. Company domain in sender email, Workday tenant sender local-part, or Workday portal URL in body
         if any(len(al) >= 4 and f"@{al}." in sender for al in comp_aliases):
             score += 8
+        if wd_sender_local and wd_sender_local in compact_aliases:
+            score += 10
+        if wd_tenant and len(wd_tenant) >= 4 and re.search(rf"\b{re.escape(wd_tenant)}\.wd\d+\.myworkdayjobs\.com\b", body_clean):
+            score += 10
 
         # Tie-breaker: ONLY disambiguate role title if the company itself matched!
         role_low = (app.get("role") or "").lower()
@@ -851,7 +900,7 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
         f'OR "your application was sent to" OR "application was sent to" OR "your update from" '
         f'OR "invite you to interview" OR "schedule an interview" OR "phone screen" '
         f'OR "calendly.com" OR "goodtime.io" '
-        f'OR from:greenhouse.io OR from:lever.co OR from:myworkdayjobs.com '
+        f'OR from:greenhouse.io OR from:lever.co OR from:myworkdayjobs.com OR from:myworkday.com '
         f'OR from:ashbyhq.com OR from:icims.com OR from:smartrecruiters.com OR from:workable.com '
         f'OR from:jobs-noreply@linkedin.com'
         f')'
@@ -878,6 +927,12 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
         company = (app.get("company") or "").strip().replace('"', "")
         if company and f'"{company}"' not in comp_terms:
             comp_terms.append(f'"{company}"')
+        stripped_c = _strip_company_legal_suffix(company)
+        if stripped_c and stripped_c.lower() != company.lower() and f'"{stripped_c}"' not in comp_terms:
+            comp_terms.append(f'"{stripped_c}"')
+        wd_t = _extract_workday_tenant(app.get("job_url") or "")
+        if wd_t and len(wd_t) >= 4 and f'"{wd_t}"' not in comp_terms:
+            comp_terms.append(f'"{wd_t}"')
     for i in range(0, len(comp_terms), 15):
         chunk = comp_terms[i : i + 15]
         batched_comp_query = f'newer_than:{days}d (' + " OR ".join(chunk) + ")"
@@ -912,6 +967,10 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
         if cand_email and cand_email in sender.lower():
             continue
 
+        # Skip ATS OTP / password-reset notifications
+        if "@otp.workday.com" in sender.lower():
+            continue
+
         # Skip LinkedIn social feed / digest / job-alert / saved-job reminders (not applications)
         if any(nr in sender.lower() for nr in ("updates-noreply@linkedin.com", "jobalerts-noreply@linkedin.com", "jobs-listings@linkedin.com", "messages-noreply@linkedin.com", "editors-noreply@linkedin.com", "notifications-noreply@linkedin.com")):
             continue
@@ -929,6 +988,11 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
                 
                 "security alert",
                 "verification code",
+                "reset your password",
+                "password reset",
+                "activate your account",
+                "confirm your account",
+                "verify your email",
                 "reacted to this post",
                 "shared a post",
                 "recently posted",

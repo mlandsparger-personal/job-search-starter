@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT_DIR / "scripts"))
 sys.path.insert(0, str(ROOT_DIR / "dashboard"))
 
 from build_docs import build_single_markdown  # noqa: E402
+from gmail_sync import classify_email, match_email_to_existing_app  # noqa: E402
 from job_manager import analyze_fit  # noqa: E402
 from passion_scout import _is_valid_ats_token, _scrub_pii  # noqa: E402
 from resume_importer import MAX_UPLOAD_BYTES, import_resume_file  # noqa: E402
@@ -166,6 +167,47 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertIn('rel="noopener noreferrer"', html_txt)
         self.assertNotIn('("Access-Control-Allow-Origin", "*")', srv_txt)
         self.assertNotIn('send_header("Access-Control-Allow-Origin", "*")', srv_txt)
+
+    def test_gmail_workday_and_suffix_matching(self) -> None:
+        apps = [
+            {
+                "slug": "acme-cloud-sre",
+                "company": "Acme Cloud",
+                "role": "Staff SRE",
+                "job_url": "https://boards.greenhouse.io/acmecloud/jobs/12345",
+            },
+            {
+                "slug": "horizon-learning-group-qa-lead",
+                "company": "Horizon Learning Group",
+                "role": "Quality Integration Lead",
+                "job_url": "https://horizonlearning.wd1.myworkdayjobs.com/ext/job/Remote/Quality-Integration-Lead_REQ-100",
+            },
+        ]
+        wd_msg = {
+            "id": "wd-msg-1",
+            "from": "Horizon Learning Workday <horizonlearning@myworkday.com>",
+            "to": "candidate@example.org",
+            "subject": "Thank You for Applying!",
+            "body": (
+                "Thank you for applying for a position with our company.\n"
+                "https://horizonlearning.wd1.myworkdayjobs.com/ext\n"
+                "Horizon Learning Group · 123 Main St"
+            ),
+        }
+        matched = match_email_to_existing_app(wd_msg, apps)
+        self.assertIsNotNone(matched)
+        assert matched is not None
+        self.assertEqual(matched["slug"], "horizon-learning-group-qa-lead")
+        self.assertEqual(classify_email(wd_msg["subject"], wd_msg["from"], wd_msg["body"]), "confirmation")
+
+        unrelated_msg = {
+            "id": "wd-msg-2",
+            "from": "OtherCo Workday <otherco@myworkday.com>",
+            "to": "candidate@example.org",
+            "subject": "Thank You for Applying!",
+            "body": "Thank you for applying for a position with our company.\nhttps://otherco.wd1.myworkdayjobs.com/careers",
+        }
+        self.assertIsNone(match_email_to_existing_app(unrelated_msg, apps))
 
 
 if __name__ == "__main__":

@@ -116,7 +116,7 @@ function doGet(e) {
     var action = (e.parameter.action || "pull").toLowerCase();
 
     if (action === "gmail_search") {
-      var q = e.parameter.query || 'newer_than:30d ("thank you for applying" OR "application received" OR "your application" OR "interview" OR "phone screen" OR from:greenhouse.io OR from:lever.co OR from:myworkdayjobs.com OR from:ashbyhq.com OR from:icims.com OR from:smartrecruiters.com)';
+      var q = e.parameter.query || 'newer_than:30d ("thank you for applying" OR "application received" OR "your application" OR "interview" OR "phone screen" OR from:greenhouse.io OR from:lever.co OR from:myworkdayjobs.com OR from:myworkday.com OR from:ashbyhq.com OR from:icims.com OR from:smartrecruiters.com)';
       var maxThreads = e.parameter.maxThreads || "40";
       var messages = searchGmailMessages_(q, maxThreads);
       return jsonOut_({ ok: true, query: q, count: messages.length, messages: messages });
