@@ -193,6 +193,8 @@ job-search-starter/
 
 ## Security, Privacy & Quality Engineering Gates
 
+![Quality Engineering, Automated Testing & Release Gates](docs/screenshots/quality-gates.png)
+
 - **Loopback & Same-Origin Enforcement**: Binds strictly to `127.0.0.1`, sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`, disables wildcard CORS (`*`), and blocks cross-origin `POST` requests (HTTP `403`).
 - **Allowlisted Static Exports**: `/files/` only resolves inside `master/exports/`, `tracker/reports/`, and `applications/<slug>/exports/` via `Path.is_relative_to()` with strict file-extension filtering — `tracker/*.json`, OAuth credentials, and session signing keys are never exposed.
 - **SSRF & Webhook Validation**: Outbound URL scrapers reject loopback, private, link-local (`169.254.169.254`), and `.local`/`.internal` targets; Slack webhook settings require `https://hooks.slack.com/...`.
