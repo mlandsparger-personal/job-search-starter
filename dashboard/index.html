@@ -2783,7 +2783,7 @@
             </div>
           </h3>
           <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
-            Scans your <strong>Passion Watchlist</strong> (verified Greenhouse, Ashby, Lever, Workable, and Rippling boards across your interests), <strong>LinkedIn Jobs</strong>, and deduplicated open remote boards—filtering out gambling/betting and scoring both <strong>Skill Fit</strong> (Product Expert / Implementations / Partner Solutions / QA Leadership) &amp; <strong>Passion Fit</strong>.
+            Scans your <strong>Passion Watchlist</strong> (verified Greenhouse, Ashby, Lever, Workable, Rippling, SmartRecruiters, BambooHR, and Workday boards across your interests), <strong>LinkedIn Jobs</strong>, and deduplicated open remote boards (Himalayas, Working Nomads, Remotive, RemoteOK, We Work Remotely, Jobicy, and Ladders)—filtering out gambling/betting and scoring both <strong>Skill Fit</strong> &amp; <strong>Passion Fit</strong>.
           </div>
           <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
             <div style="flex:2;min-width:220px;">
@@ -2835,11 +2835,23 @@
 
         <!-- CURATED 1-CLICK EXTERNAL JOB BOARD SEARCH LAUNCHERS -->
         <div class="panel-box" style="flex:0 0 auto;">
-          <h3>
-            <span>External Job Board Launchers</span>
-            <span style="font-size:11.5px;color:var(--muted);font-weight:400;">Bookmarklet: Drag <a href="javascript:(function(){var s=window.getSelection().toString()||document.body.innerText.substring(0,4000);var t=document.title.split('|')[0].split('-')[0].trim();window.open('http://localhost:8080/?import_url='+encodeURIComponent(location.href)+'&import_title='+encodeURIComponent(t)+'&import_jd='+encodeURIComponent(s.substring(0,3500)),'_blank');})();" style="color:var(--link);font-weight:600;text-decoration:underline;" title="Drag this button to your browser Bookmarks Bar! Click it on any Ladders, LinkedIn, or Indeed job page to import and tailor in 1 click.">Tailor in Command Center</a> to your Bookmarks Bar.</span>
+          <h3 style="cursor:pointer;user-select:none;" onclick="toggleBoardLaunchersPanel()">
+            <span class="panel-title-group">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span>External Job Board Launchers</span>
+            </span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="boardLaunchersCountBadge" class="badge tnum">0 searches</span>
+              <button type="button" class="chip" id="btnToggleBoardLaunchers" onclick="event.stopPropagation(); toggleBoardLaunchersPanel();" aria-expanded="false">Expand</button>
+            </div>
           </h3>
-          <div id="boardLaunchersGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;"></div>
+          <div id="boardLaunchersBody" style="display:none;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div id="boardLauncherFilterChips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+              <span style="font-size:11.5px;color:var(--muted);font-weight:400;">Bookmarklet: Drag <a href="javascript:(function(){var s=window.getSelection().toString()||document.body.innerText.substring(0,4000);var t=document.title.split('|')[0].split('-')[0].trim();window.open('http://localhost:8080/?import_url='+encodeURIComponent(location.href)+'&import_title='+encodeURIComponent(t)+'&import_jd='+encodeURIComponent(s.substring(0,3500)),'_blank');})();" style="color:var(--link);font-weight:600;text-decoration:underline;" title="Drag this button to your browser Bookmarks Bar! Click it on any Ladders, LinkedIn, or Indeed job page to import and tailor in 1 click.">Tailor in Command Center</a> to your Bookmarks Bar.</span>
+            </div>
+            <div id="boardLaunchersGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;"></div>
+          </div>
         </div>
 
         <!-- DISCOVERED & SCORED JOBS LIST -->
@@ -3048,12 +3060,15 @@
               </div>
               <div style="flex:0.9;min-width:125px;">
                 <label class="form-label" for="manualWatchlistAts" style="display:block;margin-bottom:4px;">ATS</label>
-                <select id="manualWatchlistAts" style="width:100%;">
+                <select id="manualWatchlistAts" style="width:100%;" onchange="updateManualWatchlistTokenHint()">
                   <option value="greenhouse">greenhouse</option>
                   <option value="ashby">ashby</option>
                   <option value="lever">lever</option>
                   <option value="workable">workable</option>
                   <option value="rippling">rippling</option>
+                  <option value="smartrecruiters">smartrecruiters</option>
+                  <option value="bamboohr">bamboohr</option>
+                  <option value="workday">workday</option>
                 </select>
               </div>
               <div style="flex:1.1;min-width:140px;">
@@ -5181,6 +5196,48 @@
       return parts.slice(0, 4).join(" · ");
     }
 
+    let BOARD_LAUNCHER_CATEGORY = "all";
+    let BOARD_LAUNCHERS_EXPANDED = (() => {
+      try { return localStorage.getItem("boardLaunchersExpanded") === "1"; } catch (_e) { return false; }
+    })();
+
+    function syncBoardLaunchersCollapseUi() {
+      const body = document.getElementById("boardLaunchersBody");
+      const btn = document.getElementById("btnToggleBoardLaunchers");
+      if (body) {
+        body.style.display = BOARD_LAUNCHERS_EXPANDED ? "flex" : "none";
+      }
+      if (btn) {
+        btn.setAttribute("aria-expanded", BOARD_LAUNCHERS_EXPANDED ? "true" : "false");
+        btn.innerHTML = BOARD_LAUNCHERS_EXPANDED
+          ? `${uiIcon("chevron-up", true)} Collapse`
+          : `${uiIcon("chevron-down", true)} Expand`;
+      }
+    }
+
+    function toggleBoardLaunchersPanel(force) {
+      BOARD_LAUNCHERS_EXPANDED = typeof force === "boolean" ? force : !BOARD_LAUNCHERS_EXPANDED;
+      try {
+        localStorage.setItem("boardLaunchersExpanded", BOARD_LAUNCHERS_EXPANDED ? "1" : "0");
+      } catch (_e) {}
+      syncBoardLaunchersCollapseUi();
+    }
+
+    function inferLauncherCategory(b) {
+      const raw = String(b?.category || "").trim().toLowerCase();
+      if (raw) return raw;
+      const brd = String(b?.board || "").toLowerCase();
+      if (brd.includes("linkedin")) return "linkedin";
+      if (brd.includes("indeed")) return "indeed";
+      if (brd.includes("ziprecruiter")) return "ziprecruiter";
+      return "niche";
+    }
+
+    function setBoardLauncherCategory(cat) {
+      BOARD_LAUNCHER_CATEGORY = cat || "all";
+      renderDiscoveredJobs();
+    }
+
     function renderDiscoveredJobs() {
       const dj = STATE.discovered_jobs || {};
       const launchers = dj.board_launchers || [];
@@ -5204,9 +5261,38 @@
         statsEl.textContent = formatAgentStatsSummary(dj);
       }
 
+      const lCountBadge = document.getElementById("boardLaunchersCountBadge");
+      if (lCountBadge) {
+        lCountBadge.textContent = `${launchers.length} saved search${launchers.length === 1 ? "" : "es"}`;
+      }
+      syncBoardLaunchersCollapseUi();
+
+      const lfEl = document.getElementById("boardLauncherFilterChips");
+      const catCounts = { all: launchers.length, linkedin: 0, indeed: 0, ziprecruiter: 0, niche: 0 };
+      launchers.forEach(b => {
+        const c = inferLauncherCategory(b);
+        catCounts[c] = (catCounts[c] || 0) + 1;
+      });
+      if (lfEl) {
+        const cats = [
+          { id: "all", label: "All" },
+          { id: "linkedin", label: "LinkedIn" },
+          { id: "indeed", label: "Indeed" },
+          { id: "ziprecruiter", label: "ZipRecruiter" },
+          { id: "niche", label: "Ladders & Niche" }
+        ];
+        lfEl.innerHTML = `<span style="font-size:11px;color:var(--muted);font-weight:600;margin-right:2px;">Boards:</span>` + cats.map(c =>
+          `<button class="chip ${BOARD_LAUNCHER_CATEGORY === c.id ? "active" : ""}" data-cat="${c.id}" onclick="setBoardLauncherCategory(this.dataset.cat)">${c.label} <span class="tnum" style="opacity:0.75;">(${catCounts[c.id] || 0})</span></button>`
+        ).join("");
+      }
+
+      const visibleLaunchers = BOARD_LAUNCHER_CATEGORY === "all"
+        ? launchers
+        : launchers.filter(b => inferLauncherCategory(b) === BOARD_LAUNCHER_CATEGORY);
+
       const lGrid = document.getElementById("boardLaunchersGrid");
       if (lGrid) {
-        lGrid.innerHTML = launchers.map(b => {
+        lGrid.innerHTML = visibleLaunchers.map(b => {
           const safeUrl = getSafeHttpUrl(b.url) || "https://www.linkedin.com/jobs/";
           return `
             <div class="card-surface" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:13px 14px;">
@@ -5929,7 +6015,7 @@
       }
       if (resultsEl) {
         resultsEl.style.display = "flex";
-        resultsEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary);padding:8px 4px;">Discovering matching companies and verifying live Greenhouse, Ashby, Lever, Workable, and Rippling boards...</div>`;
+        resultsEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary);padding:8px 4px;">Discovering matching companies and verifying live Greenhouse, Ashby, Lever, Workable, Rippling, SmartRecruiters, BambooHR, and Workday boards...</div>`;
       }
       try {
         const res = await apiFetch("/api/scout/expand-watchlist", {
@@ -6026,6 +6112,17 @@
       await saveScoutProfile(`Added ${c.company || token} (${ats}) to Watchlist!`);
     }
 
+    function updateManualWatchlistTokenHint() {
+      const atsEl = document.getElementById("manualWatchlistAts");
+      const tokenEl = document.getElementById("manualWatchlistToken");
+      if (!atsEl || !tokenEl) return;
+      const ats = String(atsEl.value || "").toLowerCase();
+      if (ats === "workday") tokenEl.placeholder = "tenant:wd1:site or paste Workday URL";
+      else if (ats === "smartrecruiters") tokenEl.placeholder = "e.g. Canva";
+      else if (ats === "bamboohr") tokenEl.placeholder = "e.g. company-subdomain";
+      else tokenEl.placeholder = "e.g. strava";
+    }
+
     async function addManualWatchlistBoard() {
       const compEl = document.getElementById("manualWatchlistCompany");
       const atsEl = document.getElementById("manualWatchlistAts");
@@ -6033,8 +6130,15 @@
       const domEl = document.getElementById("manualWatchlistDomain");
       const company = (compEl?.value || "").trim();
       const ats = (atsEl?.value || "greenhouse").trim().toLowerCase();
-      const token = (tokenEl?.value || "").trim();
+      let token = (tokenEl?.value || "").trim();
       const domain_id = domEl?.value || "general-tech";
+
+      if (ats === "workday") {
+        const wdMatch = token.match(/https?:\/\/([a-z0-9-]+)\.(wd[1-9]\d?)\.myworkdayjobs\.com\/(?:[a-z]{2}-[A-Z]{2}\/)?([a-zA-Z0-9_-]+)/i);
+        if (wdMatch) {
+          token = `${wdMatch[1].toLowerCase()}:${wdMatch[2].toLowerCase()}:${wdMatch[3]}`;
+        }
+      }
 
       if (!company || !token) {
         notify("Enter both Company name and ATS board token.");
@@ -6142,31 +6246,55 @@
 
       const settingsGrid = document.getElementById("linkedinSettingsGrid");
       if (settingsGrid) {
-        const roleTerms1 = targetRoles.slice(0, 3).map(r => `"${r}"`).join(" OR ") || '"CloudOps" OR "SRE"';
-        const roleTerms2 = targetRoles.slice(2, 5).map(r => `"${r}"`).join(" OR ") || '"Solutions" OR "Lead"';
-        const indTerms = industries.slice(0, 4).map(i => `"${i}"`).join(" OR ") || '"SaaS"';
-        settingsGrid.innerHTML = [
+        const liSearchHref = (kw) =>
+          "https://www.linkedin.com/jobs/search/?keywords=" + encodeURIComponent(kw) + "&location=United%20States&f_WT=2&f_TPR=r604800";
+        const alert1 = '("Forward Deployed Engineer" OR "Partner Solutions" OR "Implementation Lead" OR "Onboarding Lead")';
+        const alert2 = '("CloudOps" OR "Site Reliability" OR "Observability" OR "Grafana" OR "OpenTelemetry")';
+        const alert3 = '("QA Lead" OR "Quality Engineering Manager" OR "Playwright" OR "Release Engineer")';
+        const alertRows = [
           _renderCopyRow(
             `Open to Work — Target Job Titles (${targetRoles.length})`,
             targetRoles.join(" • "),
             `Location Types: ${locSummary}`
           ),
           _renderCopyRow(
-            "Saved Alert #1 — Primary Role Titles",
-            `(${roleTerms1})`,
-            `Filter: ${locSummary} • Experience: Mid-Senior / Lead • Alert Frequency: Daily`
+            "Saved Alert #1 — Forward-Deployed, Partner Solutions & Implementation",
+            alert1,
+            `Filter: ${locSummary} • Experience: Mid-Senior / Lead • Alert Frequency: Daily`,
+            { openHref: liSearchHref(alert1) }
           ),
           _renderCopyRow(
-            "Saved Alert #2 — Secondary Role Titles",
-            `(${roleTerms2})`,
-            `Filter: ${locSummary} • Experience: Mid-Senior • Alert Frequency: Daily`
+            "Saved Alert #2 — CloudOps, SRE & Observability",
+            alert2,
+            `Filter: ${locSummary} • Experience: Mid-Senior / Lead • Alert Frequency: Daily`,
+            { openHref: liSearchHref(alert2) }
           ),
           _renderCopyRow(
-            "Saved Alert #3 — Domain & Industry Keywords",
-            `(${indTerms})`,
-            `Filter: ${locSummary} • Alert Frequency: Daily`
+            "Saved Alert #3 — QA Leadership, Playwright & Release Engineering",
+            alert3,
+            `Filter: ${locSummary} • Experience: Mid-Senior / Lead • Alert Frequency: Daily`,
+            { openHref: liSearchHref(alert3) }
           )
-        ].join("");
+        ];
+        const enabledDomains = (Array.isArray(scout.domains) ? scout.domains : [])
+          .filter(d => d && d.enabled !== false && Array.isArray(d.keywords) && d.keywords.length);
+        enabledDomains.forEach((d, i) => {
+          const domKws = d.keywords.slice(0, 4).map(k => {
+            const kw = String(k || "").trim();
+            return kw.includes(" ") ? `"${kw}"` : kw;
+          }).filter(Boolean);
+          if (!domKws.length) return;
+          const domQuery = `(${domKws.join(" OR ")}) ("Solutions" OR "Implementation" OR "QA" OR "Engineer")`;
+          alertRows.push(
+            _renderCopyRow(
+              `Saved Alert #${4 + i} — ${d.name || d.id}`,
+              domQuery,
+              `Passion Domain: ${d.name || d.id} • Remote (US) • Alert Frequency: Daily`,
+              { openHref: liSearchHref(domQuery) }
+            )
+          );
+        });
+        settingsGrid.innerHTML = alertRows.join("");
       }
 
       const haBox = document.getElementById("linkedinHeadlineAboutBox");
@@ -7634,7 +7762,7 @@
         ? '<span class="badge mid" style="font-size:10px;padding:1px 6px;">Required</span>'
         : "";
       const openBtn = (opts.openHref && /^https?:\/\//i.test(opts.openHref))
-        ? `<a href="${escapeAttr(opts.openHref)}" target="_blank" class="chip" style="flex-shrink:0;">${uiIcon("external", true)} Open</a>`
+        ? `<a href="${escapeAttr(opts.openHref)}" target="_blank" rel="noopener noreferrer" class="chip" style="flex-shrink:0;">${uiIcon("external", true)} Open</a>`
         : "";
       const actionBtn = hasVal
         ? `<button class="chip" style="flex-shrink:0;" data-copy-val="${escapeAttr(value)}" data-copy-lbl="${escapeAttr(label)}" onclick="copyFieldFromBtn(this)">${uiIcon("copy", true)} Copy</button>`

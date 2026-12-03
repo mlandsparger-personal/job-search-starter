@@ -29,6 +29,8 @@ import html
 import json
 import re
 import subprocess
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
@@ -98,6 +100,9 @@ RELEVANCE_TERMS = [
     "release engineer",
     "release manager",
     "solutions engineer",
+    "forward deployed",
+    "partner solutions",
+    "onboarding",
     "implementation",
     "integration",
     "edtech",
@@ -298,6 +303,16 @@ def _matches_configured_local(text_lower: str) -> bool:
     return False
 
 
+def _local_linkedin_location() -> str:
+    """Return '<State>, United States' for the configured home location when available."""
+    _, _, abbrs = _load_profile_location_config()
+    for ab in abbrs:
+        full = _US_STATE_MAP.get(ab.upper())
+        if full:
+            return f"{full.title()}, United States"
+    return "United States"
+
+
 def _has_specific_us_city_state(loc_text: str) -> bool:
     return bool(re.search(r",\s*(?:" + "|".join(_US_STATE_MAP.keys()) + r")\b", loc_text or ""))
 
@@ -490,54 +505,90 @@ def _normalize_track_id(track_id: str) -> str:
     return mapping.get(t, t)
 
 
-def _fetch_linkedin_guest_jobs(custom_query: str = "", track_filter: str = "") -> List[dict]:
+def _fetch_linkedin_guest_jobs(
+    custom_query: str = "",
+    track_filter: str = "",
+    extra_queries: Optional[List[tuple]] = None,
+) -> List[dict]:
     """
     Search LinkedIn's live public guest job search API (`jobs-guest/jobs/api/seeMoreJobPostings/search`)
     and enrich matching cards with full job descriptions from `jobs-guest/jobs/api/jobPosting/<id>`.
     """
     norm_track = _normalize_track_id(track_filter)
+    local_loc = _local_linkedin_location()
     if custom_query:
         queries = [
             (custom_query, "United States", "2"),
             (f"{custom_query} Remote", "United States", "2"),
-            (custom_query, "Utah, United States", ""),
         ]
+        if local_loc != "United States":
+            queries.append((custom_query, local_loc, ""))
     elif norm_track == "sre-cloudops-resume":
         queries = [
             ("CloudOps OR Grafana OR Observability OR OpenTelemetry", "United States", "2"),
             ("Site Reliability Engineer OR SRE OR Platform Operations", "United States", "2"),
-            ("CloudOps OR SRE OR DevOps", "Utah, United States", ""),
         ]
+        if local_loc != "United States":
+            queries.append(("CloudOps OR SRE OR DevOps", local_loc, ""))
     elif norm_track == "qa-release-leadership-resume":
         queries = [
             ("QA Lead OR Quality Assurance Manager OR Release Engineer", "United States", "2"),
+            ("Quality Engineering Manager OR Playwright OR QA Automation Lead", "United States", "2"),
             ("Test Automation Lead OR Staff QA Engineer OR Release Manager", "United States", "2"),
-            ("Quality Assurance OR QA Lead OR Release", "Utah, United States", ""),
         ]
+        if local_loc != "United States":
+            queries.append(("Quality Assurance OR QA Lead OR Release", local_loc, ""))
     elif norm_track == "edtech-integration-resume":
         queries = [
             ("OneRoster OR PowerSchool OR EdTech Integration OR SIS", "United States", "2"),
+            ("Forward Deployed Engineer OR Partner Solutions Engineer OR Implementation Lead", "United States", "2"),
             ("EdTech Implementation Engineer OR Solutions Engineer OR Canvas", "United States", "2"),
-            ("EdTech OR Implementation OR Integration", "Utah, United States", ""),
         ]
+        if local_loc != "United States":
+            queries.append(("EdTech OR Implementation OR Integration", local_loc, ""))
     elif norm_track == "director-of-tech-resume":
         queries = [
             ("Director of Technology OR Head of IT OR IT Operations Manager", "United States", "2"),
             ("Enterprise IT Manager OR Director Information Systems", "United States", "2"),
-            ("Director of Technology OR IT Director OR Head of IT", "Utah, United States", ""),
         ]
+        if local_loc != "United States":
+            queries.append(("Director of Technology OR IT Director OR Head of IT", local_loc, ""))
     else:
         queries = [
-            ("CloudOps OR Grafana OR Observability OR OpenTelemetry", "United States", "2"),
-            ("OneRoster OR PowerSchool OR EdTech Integration OR SIS", "United States", "2"),
-            ("QA Lead OR Release Engineer OR Test Automation Lead", "United States", "2"),
-            ("CloudOps OR SRE OR QA Lead OR Director of Technology", "Utah, United States", ""),
+            ("Forward Deployed Engineer OR Partner Solutions Engineer OR Solutions Architect", "United States", "2"),
+            ("Implementation Lead OR Technical Implementation OR Onboarding Lead", "United States", "2"),
+            ("QA Lead OR Quality Engineering Manager OR Test Automation Lead OR Playwright", "United States", "2"),
+            ("CloudOps OR Site Reliability Engineer OR Observability OR Grafana OR OpenTelemetry", "United States", "2"),
+            ("OneRoster OR PowerSchool OR EdTech Integration OR SIS Implementation", "United States", "2"),
         ]
+        if local_loc != "United States":
+            queries.append(("CloudOps OR SRE OR QA Lead OR Solutions Engineer OR Implementation", local_loc, ""))
+
+    if extra_queries:
+        for item in extra_queries:
+            if isinstance(item, (list, tuple)) and len(item) >= 3:
+                queries.append((str(item[0]), str(item[1]), str(item[2])))
+
+    deduped_queries: List[tuple] = []
+    seen_q_keys = set()
+    for q_text, loc_text, f_wt in queries:
+        qk = (q_text.strip().lower(), loc_text.strip().lower(), f_wt.strip())
+        if not qk[0] or qk in seen_q_keys:
+            continue
+        seen_q_keys.add(qk)
+        deduped_queries.append((q_text.strip(), loc_text.strip() or "United States", f_wt.strip()))
+    queries = deduped_queries[:9]
 
     parsed_cards: List[dict] = []
     seen_li_ids = set()
+    per_query_cap = 8
+    max_total_cards = 36
 
-    for q_text, loc_text, f_wt in queries:
+    for q_idx, (q_text, loc_text, f_wt) in enumerate(queries):
+        if len(parsed_cards) >= max_total_cards:
+            break
+        if q_idx > 0:
+            time.sleep(0.65)
         params = {
             "keywords": q_text,
             "location": loc_text,
@@ -553,12 +604,25 @@ def _fetch_linkedin_guest_jobs(custom_query: str = "", track_filter: str = "") -
                 "Accept": "text/html,application/xhtml+xml",
             },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                raw_html = resp.read().decode("utf-8", errors="replace")
-        except Exception:
+        raw_html = ""
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    raw_html = resp.read().decode("utf-8", errors="replace")
+                break
+            except urllib.error.HTTPError as he:
+                if he.code == 429 and attempt == 0:
+                    time.sleep(2.0)
+                    continue
+                raw_html = ""
+                break
+            except Exception:
+                raw_html = ""
+                break
+        if not raw_html:
             continue
 
+        added_this_query = 0
         for card_html in re.findall(r"<li[^>]*>(.*?)</li>", raw_html, flags=re.S):
             id_m = re.search(r"urn:li:jobPosting:(\d+)", card_html)
             if not id_m:
@@ -605,15 +669,16 @@ def _fetch_linkedin_guest_jobs(custom_query: str = "", track_filter: str = "") -
                     "f_wt": f_wt,
                 }
             )
-            if len(parsed_cards) >= 24:
+            added_this_query += 1
+            if added_this_query >= per_query_cap or len(parsed_cards) >= max_total_cards:
                 break
 
     if not parsed_cards:
         return []
 
-    # Fetch full job descriptions in parallel for up to 18 LinkedIn listings
-    cards_to_enrich = parsed_cards[:18]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    # Fetch full job descriptions in parallel with conservative concurrency for up to 24 LinkedIn listings
+    cards_to_enrich = parsed_cards[:24]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         future_map = {
             pool.submit(_fetch_linkedin_job_detail, c["li_id"]): c for c in cards_to_enrich
         }
@@ -900,6 +965,158 @@ def _fetch_jobicy_jobs(custom_query: str = "") -> List[dict]:
     return results
 
 
+def _fetch_himalayas_jobs(custom_query: str = "") -> List[dict]:
+    """Fetch US/Worldwide remote roles from Himalayas' keyless public search API."""
+    search_queries = (
+        [custom_query.strip()]
+        if (custom_query or "").strip()
+        else [
+            "solutions engineer implementation",
+            "quality assurance automation",
+            "site reliability cloudops",
+        ]
+    )
+    results: List[dict] = []
+    seen_keys = set()
+
+    for q in search_queries:
+        url = (
+            "https://himalayas.app/jobs/api/search?q="
+            + urllib.parse.quote(q)
+            + "&country=US&worldwide=true&limit=20"
+        )
+        data = _fetch_json(url, timeout=10)
+        if not data or not isinstance(data.get("jobs"), list):
+            continue
+        for j in data["jobs"]:
+            if not isinstance(j, dict):
+                continue
+            title = html.unescape((j.get("title") or "").strip())
+            company = _clean_company_name(j.get("companyName") or "")
+            if not title or not company:
+                continue
+
+            raw_url = (j.get("applicationLink") or j.get("guid") or "").strip()
+            dedupe_tok = raw_url or f"{company.lower()}::{title.lower()}"
+            if dedupe_tok in seen_keys:
+                continue
+
+            loc_restrictions = [str(x).strip() for x in (j.get("locationRestrictions") or []) if x]
+            loc_joined = " ".join(loc_restrictions).lower()
+            if loc_restrictions:
+                has_us = bool(
+                    re.search(r"\b(?:united states|usa|north america|us)\b|u\.s\.", loc_joined)
+                )
+                if not has_us:
+                    continue
+                loc_label = "Remote (US)" if len(loc_restrictions) <= 3 else "Remote (US / Worldwide)"
+            else:
+                loc_label = "Remote (Worldwide)"
+
+            desc = _strip_html(j.get("description") or j.get("excerpt") or "")
+            ok_loc, norm_loc = _is_remote_or_utah(loc_label, title, desc, is_remote_flag=True)
+            if not ok_loc:
+                continue
+            if not _matches_role_relevance(title, desc, custom_query, company):
+                continue
+
+            sal_str = ""
+            currency = str(j.get("currency") or "").strip().upper()
+            s_min, s_max = j.get("minSalary"), j.get("maxSalary")
+            if currency == "USD" and s_max:
+                try:
+                    vmax = int(float(s_max))
+                    vmin = int(float(s_min)) if s_min else vmax
+                    if 30000 <= vmin <= vmax <= 999000:
+                        sal_str = f"${vmin:,} - ${vmax:,}"
+                except Exception:
+                    sal_str = ""
+
+            posted = ""
+            pub_raw = j.get("pubDate")
+            if isinstance(pub_raw, (int, float)) and pub_raw > 0:
+                try:
+                    posted = datetime.datetime.fromtimestamp(
+                        float(pub_raw), tz=datetime.timezone.utc
+                    ).strftime("%Y-%m-%d")
+                except Exception:
+                    posted = ""
+            elif isinstance(pub_raw, str):
+                posted = pub_raw.strip()[:10]
+
+            seen_keys.add(dedupe_tok)
+            results.append(
+                {
+                    "id": f"himalayas-{_stable_id_hash(dedupe_tok)}",
+                    "source": "Himalayas",
+                    "company": company,
+                    "role": title,
+                    "location": norm_loc,
+                    "job_url": raw_url,
+                    "url": raw_url,
+                    "posted_at": posted,
+                    "updated_at": posted,
+                    "salary_range": sal_str,
+                    "jd_text": desc[:6000],
+                    "jd_snippet": desc[:650],
+                }
+            )
+    return results
+
+
+def _fetch_workingnomads_jobs(custom_query: str = "") -> List[dict]:
+    """Fetch open-market US/Worldwide remote roles from Working Nomads' public API."""
+    data = _fetch_json("https://www.workingnomads.com/api/exposed_jobs/", timeout=10)
+    if not isinstance(data, list):
+        return []
+    results: List[dict] = []
+    for j in data[:120]:
+        if not isinstance(j, dict):
+            continue
+        title = html.unescape((j.get("title") or "").strip())
+        company = _clean_company_name(j.get("company_name") or "")
+        if not title or not company:
+            continue
+        raw_loc = (j.get("location") or "Remote").strip() or "Remote"
+        loc_low = raw_loc.lower()
+        is_us_or_global = bool(
+            re.search(r"\b(?:usa|united states|anywhere|worldwide|north america)\b|u\.s\.", loc_low)
+        )
+        if not is_us_or_global and not _matches_configured_local(loc_low):
+            continue
+
+        norm_loc_input = re.sub(r"\bthe\s+u\.s\.|u\.s\.", "United States", raw_loc, flags=re.IGNORECASE)
+        if "remote" not in loc_low:
+            norm_loc_input = f"Remote ({norm_loc_input})"
+
+        desc = _strip_html(j.get("description") or "")
+        ok_loc, norm_loc = _is_remote_or_utah(norm_loc_input, title, desc, is_remote_flag=True)
+        if not ok_loc:
+            continue
+        if not _matches_role_relevance(title, desc, custom_query, company):
+            continue
+
+        job_url = (j.get("url") or "").strip()
+        posted = (j.get("pub_date") or "")[:10]
+        results.append(
+            {
+                "id": f"wn-{_stable_id_hash(job_url or f'{company}:{title}')}",
+                "source": "Working Nomads",
+                "company": company,
+                "role": title,
+                "location": norm_loc,
+                "job_url": job_url,
+                "url": job_url,
+                "posted_at": posted,
+                "updated_at": posted,
+                "salary_range": "",
+                "jd_text": desc[:6000],
+                "jd_snippet": desc[:650],
+            }
+        )
+    return results
+
+
 def _fetch_ladders_from_gmail(custom_query: str = "") -> List[dict]:
     """
     Note: www.theladders.com sits behind a Cloudflare interactive challenge (HTTP 403)
@@ -973,79 +1190,274 @@ def _fetch_ladders_from_gmail(custom_query: str = "") -> List[dict]:
     return results
 
 
+def _load_passion_domains_for_launchers() -> List[dict]:
+    """Load enabled passion domains sorted by weight descending for dynamic search launchers."""
+    domains: List[dict] = []
+    prof_path = ROOT_DIR / "master" / "profile.json"
+    if prof_path.exists():
+        try:
+            prof = json.loads(prof_path.read_text(encoding="utf-8"))
+            raw_domains = (prof.get("passion_profile") or {}).get("domains") or []
+            domains = [
+                d
+                for d in raw_domains
+                if isinstance(d, dict) and d.get("enabled", True) and (d.get("keywords") or [])
+            ]
+        except Exception:
+            domains = []
+    if not domains:
+        domains = [
+            {
+                "id": "cloud-devtools",
+                "name": "Cloud & Developer Tools",
+                "weight": 5,
+                "keywords": ["observability", "kubernetes", "grafana", "opentelemetry"],
+            },
+            {
+                "id": "edtech-learning",
+                "name": "EdTech & Learning Systems",
+                "weight": 5,
+                "keywords": ["edtech", "k-12", "oneroster", "powerschool"],
+            },
+        ]
+    domains.sort(key=lambda d: int(d.get("weight") or 3), reverse=True)
+    return domains
+
+
+def _format_or_terms(terms: List[str]) -> str:
+    cleaned = [str(t).strip() for t in terms if str(t).strip()]
+    return " OR ".join(f'"{t}"' if " " in t else t for t in cleaned)
+
+
 def get_curated_board_launchers() -> List[dict]:
     """
-    Return 1-click pre-filtered search URLs for Ladders ($100K+), LinkedIn Jobs,
-    BuiltIn, Indeed, and HigherEdJobs tailored to the candidate's tracks.
+    Return 1-click pre-filtered search URLs across LinkedIn Saved Searches (including dynamic
+    Passion Domains), Indeed, ZipRecruiter, Ladders ($100K+), BuiltIn, USAJobs, and HigherEdJobs.
     """
-    return [
+    local_loc = _local_linkedin_location()
+    domains = _load_passion_domains_for_launchers()
+
+    def _li_url(query: str, loc: str = "United States", remote_only: bool = True, tpr: str = "r604800") -> str:
+        params = {"keywords": query, "location": loc, "f_TPR": tpr}
+        if remote_only:
+            params["f_WT"] = "2"
+        return "https://www.linkedin.com/jobs/search/?" + urllib.parse.urlencode(params)
+
+    def _indeed_url(query: str, loc: str = "Remote", days: int = 7) -> str:
+        return "https://www.indeed.com/jobs?" + urllib.parse.urlencode(
+            {"q": query, "l": loc, "fromage": str(days)}
+        )
+
+    def _zip_url(query: str, loc: str = "Remote", days: int = 7) -> str:
+        return "https://www.ziprecruiter.com/jobs-search?" + urllib.parse.urlencode(
+            {"search": query, "location": loc, "days": str(days)}
+        )
+
+    li_fde_q = '("Forward Deployed Engineer" OR "Partner Solutions" OR "Implementation Lead" OR "Onboarding Lead")'
+    li_sre_q = '("CloudOps" OR "Site Reliability" OR "Observability" OR "Grafana" OR "OpenTelemetry")'
+    li_qa_q = '("Quality Assurance" OR "QA Lead" OR "Quality Engineering Manager" OR "Playwright" OR "Release Engineer")'
+    li_impl_q = '("EdTech" OR "OneRoster" OR "SIS" OR "Solutions Engineer" OR "Systems Integration")'
+    li_local_q = '("SRE" OR "CloudOps" OR "QA Lead" OR "Solutions Engineer" OR "Implementation")'
+
+    launchers: List[dict] = [
         {
-            "board": "Ladders ($100K+ Club)",
-            "track": "CloudOps, SRE & Observability",
-            "label": "Ladders $100K+ Remote: CloudOps, SRE, Observability & Grafana",
-            "query": "CloudOps OR Site Reliability OR Observability OR Grafana",
-            "notes": "Opens Ladders ($100K+ verified roles) filtered to Remote + Last 7 Days.",
-            "url": "https://www.theladders.com/jobs/searchresults-jobs?keywords=CloudOps%20OR%20Site%20Reliability%20OR%20Observability%20OR%20Grafana&remoteFlags=Remote&daysPublished=7",
+            "category": "linkedin",
+            "board": "LinkedIn Jobs (Past 24h)",
+            "track": "Forward-Deployed & Partner Solutions",
+            "label": "Remote FDE, Partner Solutions & Implementation Lead",
+            "query": li_fde_q,
+            "notes": "US Remote saved search filtered to Past 24 Hours.",
+            "url": _li_url(li_fde_q, tpr="r86400"),
         },
         {
-            "board": "Ladders ($100K+ Club)",
-            "track": "QA Leadership, Release & Director of Tech",
-            "label": "Ladders $100K+ Remote: QA Lead, Release Engineering & Director of Tech",
-            "query": "QA Lead OR Quality Assurance Manager OR Release Manager OR Director of Technology",
-            "notes": "Opens Ladders ($100K+ verified roles) for QA/Release & IT Leadership.",
-            "url": "https://www.theladders.com/jobs/searchresults-jobs?keywords=QA%20Lead%20OR%20Quality%20Assurance%20Manager%20OR%20Release%20Manager%20OR%20Director%20of%20Technology&remoteFlags=Remote&daysPublished=7",
-        },
-        {
-            "board": "Ladders ($100K+ Club)",
-            "track": "EdTech, SIS & Solutions Leadership",
-            "label": "Ladders $100K+ Remote: EdTech, SIS, OneRoster, PowerSchool & Implementation",
-            "query": "EdTech OR OneRoster OR PowerSchool OR Solutions Engineering OR Implementation Director",
-            "notes": "Opens Ladders ($100K+ verified roles) for EdTech & Enterprise Integration.",
-            "url": "https://www.theladders.com/jobs/searchresults-jobs?keywords=EdTech%20OR%20OneRoster%20OR%20PowerSchool%20OR%20Implementation%20Director&remoteFlags=Remote&daysPublished=7",
-        },
-        {
+            "category": "linkedin",
             "board": "LinkedIn Jobs (Past 24h)",
             "track": "CloudOps, SRE & Observability",
-            "query": '("CloudOps" OR "Site Reliability" OR "Observability" OR "Grafana") (Remote)',
-            "url": "https://www.linkedin.com/jobs/search/?keywords=%28%22CloudOps%22%20OR%20%22Site%20Reliability%22%20OR%20%22Observability%22%20OR%20%22Grafana%22%29&location=United%20States&f_WT=2&f_TPR=r86400",
+            "label": "Remote CloudOps, SRE, Grafana & OpenTelemetry",
+            "query": li_sre_q,
+            "notes": "US Remote saved search filtered to Past 24 Hours.",
+            "url": _li_url(li_sre_q, tpr="r86400"),
         },
         {
+            "category": "linkedin",
             "board": "LinkedIn Jobs (Past Week)",
-            "track": "QA Leadership & Release Engineering",
-            "query": '("Quality Assurance" OR "QA Lead" OR "QA Manager" OR "Release Engineer" OR "Test Automation")',
-            "url": "https://www.linkedin.com/jobs/search/?keywords=%28%22Quality%20Assurance%22%20OR%20%22QA%20Lead%22%20OR%20%22QA%20Manager%22%20OR%20%22Release%20Engineer%22%29&location=United%20States&f_WT=2&f_TPR=r604800",
+            "track": "QA Leadership, Playwright & Release",
+            "label": "Remote QA Lead, QE Manager, Playwright & Release",
+            "query": li_qa_q,
+            "notes": "US Remote player-coach QA & release leadership roles (7d).",
+            "url": _li_url(li_qa_q, tpr="r604800"),
         },
         {
+            "category": "linkedin",
             "board": "LinkedIn Jobs (Past Week)",
-            "track": "Implementation, Solutions & Systems Integration",
-            "query": '("Implementation" OR "Solutions Engineer" OR "Onboarding" OR "Integration")',
-            "url": "https://www.linkedin.com/jobs/search/?keywords=%28%22EdTech%22%20OR%20%22OneRoster%22%20OR%20%22SIS%22%20OR%20%22Solutions%20Engineer%22%20OR%20%22Director%20Implementation%22%29&location=United%20States&f_WT=2&f_TPR=r604800",
+            "track": "Implementation, Onboarding & Integrations",
+            "label": "Remote EdTech, OneRoster, Solutions & Integration",
+            "query": li_impl_q,
+            "notes": "US Remote implementation & partner integration roles (7d).",
+            "url": _li_url(li_impl_q, tpr="r604800"),
         },
         {
-            "board": "LinkedIn Jobs (Local / Hybrid Search)",
-            "track": "Configured Home Location",
-            "query": '("SRE" OR "CloudOps" OR "QA" OR "Implementation" OR "Solutions Engineer")',
-            "url": "https://www.linkedin.com/jobs/search/?keywords=%28%22SRE%22%20OR%20%22CloudOps%22%20OR%20%22Quality%20Assurance%22%20OR%20%22Implementation%22%29&f_TPR=r604800",
-        },
-        {
-            "board": "BuiltIn (Remote Tech Jobs)",
-            "track": "DevOps, SRE, QA & Engineering (Remote)",
-            "query": "BuiltIn Remote Engineering & Tech Jobs",
-            "url": "https://builtin.com/jobs/remote/dev-engineering",
-        },
-        {
-            "board": "Indeed (USA Remote)",
-            "track": "Observability, CloudOps, QA & Solutions",
-            "query": '("Grafana" OR "CloudOps" OR "QA Lead" OR "Solutions Engineer") Remote',
-            "url": "https://www.indeed.com/jobs?q=%28%22Grafana%22+OR+%22CloudOps%22+OR+%22QA+Lead%22+OR+%22Solutions+Engineer%22%29&l=Remote&fromage=7",
-        },
-        {
-            "board": "HigherEdJobs / EdTech",
-            "track": "EdTech & Higher-Ed Systems / Integration",
-            "query": "Systems Integration, SIS, Implementation & IT Leadership (Remote)",
-            "url": "https://www.higheredjobs.com/search/remote.cfm",
+            "category": "linkedin",
+            "board": "LinkedIn Jobs (Local / Hybrid)",
+            "track": local_loc if local_loc != "United States" else "Home Region",
+            "label": f"Local / Hybrid in {local_loc}: SRE, QA & Solutions",
+            "query": li_local_q,
+            "notes": f"Saved LinkedIn alert scoped to {local_loc} (Past Week).",
+            "url": _li_url(li_local_q, loc=local_loc, remote_only=False, tpr="r604800"),
         },
     ]
+
+    for dom in domains[:4]:
+        dom_name = str(dom.get("name") or dom.get("id") or "Passion Domain").strip()
+        kws_expr = _format_or_terms((dom.get("keywords") or [])[:4])
+        if not kws_expr:
+            continue
+        dom_q = f'({kws_expr}) ("Solutions" OR "Implementation" OR "QA" OR "Engineer")'
+        launchers.append(
+            {
+                "category": "linkedin",
+                "board": "LinkedIn (Passion Domain)",
+                "track": dom_name,
+                "label": f"Remote {dom_name}: Solutions, Implementation, QA & Engineering",
+                "query": dom_q,
+                "notes": f"Generated dynamically from your {dom_name} keywords.",
+                "url": _li_url(dom_q, tpr="r604800"),
+            }
+        )
+
+    # Indeed 1-click saved searches
+    ind_role_q = '("Forward Deployed" OR "Partner Solutions" OR "Implementation" OR "QA Lead" OR "CloudOps")'
+    dom_top_kws: List[str] = []
+    for dom in domains[:3]:
+        dom_top_kws.extend([str(k).strip() for k in (dom.get("keywords") or [])[:2]])
+    dom_top_kws = list(dict.fromkeys(k for k in dom_top_kws if k))[:6]
+    ind_passion_q = (
+        f'({_format_or_terms(dom_top_kws)}) ("Solutions" OR "Implementation" OR "QA" OR "SRE")'
+        if dom_top_kws
+        else ind_role_q
+    )
+    launchers.extend(
+        [
+            {
+                "category": "indeed",
+                "board": "Indeed (USA Remote — 7d)",
+                "track": "Forward-Deployed, QA Lead & CloudOps",
+                "label": "Indeed Remote: FDE, Partner Solutions, QA Lead & CloudOps",
+                "query": ind_role_q,
+                "notes": "Opens Indeed pre-filtered to Remote roles posted in the last 7 days.",
+                "url": _indeed_url(ind_role_q, loc="Remote", days=7),
+            },
+            {
+                "category": "indeed",
+                "board": "Indeed (USA Remote — 7d)",
+                "track": "Top Passion Domains",
+                "label": f"Indeed Remote Passion Search ({', '.join(d.get('name', '') for d in domains[:3])})",
+                "query": ind_passion_q,
+                "notes": "Combines your top Passion Domain keywords with Solutions, Implementation & QA.",
+                "url": _indeed_url(ind_passion_q, loc="Remote", days=7),
+            },
+        ]
+    )
+
+    # ZipRecruiter 1-click saved searches
+    zip_fde_q = '"Forward Deployed Engineer" OR "Partner Solutions Engineer" OR "Implementation Lead"'
+    zip_qa_sre_q = '"QA Lead" OR "Quality Engineering Manager" OR "CloudOps" OR "Site Reliability"'
+    zip_passion_q = (
+        f'({_format_or_terms(dom_top_kws[:4])}) (Solutions OR Implementation OR QA OR Engineer)'
+        if dom_top_kws
+        else zip_fde_q
+    )
+    launchers.extend(
+        [
+            {
+                "category": "ziprecruiter",
+                "board": "ZipRecruiter (USA Remote — 7d)",
+                "track": "Forward-Deployed & Implementation",
+                "label": "ZipRecruiter Remote: FDE, Partner Solutions & Implementation",
+                "query": zip_fde_q,
+                "notes": "Opens ZipRecruiter pre-filtered to Remote roles (last 7 days).",
+                "url": _zip_url(zip_fde_q, loc="Remote", days=7),
+            },
+            {
+                "category": "ziprecruiter",
+                "board": "ZipRecruiter (USA Remote — 7d)",
+                "track": "QA Lead, CloudOps & SRE",
+                "label": "ZipRecruiter Remote: QA Lead, QE Manager & CloudOps",
+                "query": zip_qa_sre_q,
+                "notes": "Opens ZipRecruiter pre-filtered to Remote QA & CloudOps (7d).",
+                "url": _zip_url(zip_qa_sre_q, loc="Remote", days=7),
+            },
+            {
+                "category": "ziprecruiter",
+                "board": "ZipRecruiter (USA Remote — 7d)",
+                "track": "Passion Domain Tech",
+                "label": "ZipRecruiter Remote: Passion-Domain Engineering & Implementation",
+                "query": zip_passion_q,
+                "notes": "Built dynamically from your highest-weight Passion Domains.",
+                "url": _zip_url(zip_passion_q, loc="Remote", days=7),
+            },
+        ]
+    )
+
+    # Ladders ($100K+) & Niche Boards
+    launchers.extend(
+        [
+            {
+                "category": "niche",
+                "board": "Ladders ($100K+ Club)",
+                "track": "CloudOps, SRE & Observability",
+                "label": "Ladders $100K+ Remote: CloudOps, SRE, Observability & Grafana",
+                "query": "CloudOps OR Site Reliability OR Observability OR Grafana",
+                "notes": "Opens Ladders ($100K+ verified roles) filtered to Remote + Last 7 Days.",
+                "url": "https://www.theladders.com/jobs/searchresults-jobs?keywords=CloudOps%20OR%20Site%20Reliability%20OR%20Observability%20OR%20Grafana&remoteFlags=Remote&daysPublished=7",
+            },
+            {
+                "category": "niche",
+                "board": "Ladders ($100K+ Club)",
+                "track": "QA Leadership, Release & Director of Tech",
+                "label": "Ladders $100K+ Remote: QA Lead, Quality Assurance Manager & Release",
+                "query": "QA Lead OR Quality Assurance Manager OR Release Manager OR Director of Technology",
+                "notes": "Opens Ladders ($100K+ verified roles) for QA/Release & IT Leadership.",
+                "url": "https://www.theladders.com/jobs/searchresults-jobs?keywords=QA%20Lead%20OR%20Quality%20Assurance%20Manager%20OR%20Release%20Manager%20OR%20Director%20of%20Technology&remoteFlags=Remote&daysPublished=7",
+            },
+            {
+                "category": "niche",
+                "board": "Ladders ($100K+ Club)",
+                "track": "EdTech, SIS & Solutions Leadership",
+                "label": "Ladders $100K+ Remote: EdTech, OneRoster, Solutions & Implementation",
+                "query": "EdTech OR OneRoster OR PowerSchool OR Solutions Engineering OR Implementation Director",
+                "notes": "Opens Ladders ($100K+ verified roles) for EdTech & Enterprise Integration.",
+                "url": "https://www.theladders.com/jobs/searchresults-jobs?keywords=EdTech%20OR%20OneRoster%20OR%20PowerSchool%20OR%20Implementation%20Director&remoteFlags=Remote&daysPublished=7",
+            },
+            {
+                "category": "niche",
+                "board": "BuiltIn (Remote Tech Jobs)",
+                "track": "DevOps, SRE, QA & Engineering (Remote)",
+                "label": "BuiltIn Remote Dev, SRE, QA & Engineering Roles",
+                "query": "BuiltIn Remote Engineering & Tech Jobs",
+                "url": "https://builtin.com/jobs/remote/dev-engineering",
+            },
+            {
+                "category": "niche",
+                "board": "USAJobs (Remote Public Sector)",
+                "track": "IT, Systems & Conservation",
+                "label": "USAJobs Remote: Systems, Cloud, IT & Conservation Roles",
+                "query": "Systems OR Cloud OR QA OR IT Specialist",
+                "notes": "Public-sector remote tech & conservation technology roles.",
+                "url": "https://www.usajobs.gov/Search/Results?k=Systems%20OR%20Cloud%20OR%20QA&rmt=true",
+            },
+            {
+                "category": "niche",
+                "board": "HigherEdJobs / EdTech",
+                "track": "EdTech & Higher-Ed Systems / Integration",
+                "label": "Remote Systems Integration, SIS, Implementation & IT Leadership",
+                "query": "Systems Integration, SIS, Implementation & IT Leadership (Remote)",
+                "url": "https://www.higheredjobs.com/search/remote.cfm",
+            },
+        ]
+    )
+
+    return launchers
 
 
 def search_job_boards(custom_query: str = "", track_filter: str = "", include_curated_boards: bool = False) -> dict:
@@ -1063,6 +1475,8 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
         futures = [
             pool.submit(_fetch_linkedin_guest_jobs, custom_query, norm_track),
             pool.submit(_fetch_ladders_from_gmail, custom_query),
+            pool.submit(_fetch_himalayas_jobs, custom_query),
+            pool.submit(_fetch_workingnomads_jobs, custom_query),
             pool.submit(_fetch_remotive_jobs, custom_query),
             pool.submit(_fetch_jobicy_jobs, custom_query),
             pool.submit(_fetch_remoteok_jobs, custom_query),
@@ -1201,8 +1615,7 @@ def load_cached_discovered_jobs() -> dict:
     if DISCOVERED_CACHE_PATH.exists():
         try:
             data = json.loads(DISCOVERED_CACHE_PATH.read_text(encoding="utf-8"))
-            if "board_launchers" not in data:
-                data["board_launchers"] = get_curated_board_launchers()
+            data["board_launchers"] = get_curated_board_launchers()
             if "scanned_at" not in data:
                 data["scanned_at"] = data.get("searched_at")
             valid_jobs = []

@@ -27,8 +27,21 @@ from gmail_sync import (  # noqa: E402
     extract_company_and_role,
     match_email_to_existing_app,
 )
+from job_discovery import (  # noqa: E402
+    _fetch_himalayas_jobs,
+    _fetch_linkedin_guest_jobs,
+    _fetch_workingnomads_jobs,
+    get_curated_board_launchers,
+)
 from job_manager import analyze_fit  # noqa: E402
-from passion_scout import _is_valid_ats_token, _scrub_pii  # noqa: E402
+from passion_scout import (  # noqa: E402
+    _fetch_board_bamboohr,
+    _fetch_board_smartrecruiters,
+    _fetch_board_workday,
+    _is_valid_ats_token,
+    _normalize_ats_token,
+    _scrub_pii,
+)
 from question_crafter import (  # noqa: E402
     _detect_product_audit_target,
     _extract_resume_context,
@@ -444,6 +457,241 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "https://acme.applytojob.com/apply/xyz/Role",
         ):
             self.assertEqual(_extract_custom_job_domain_alias(shared_url), [])
+
+    def test_expanded_ats_tokens_and_mocked_fetchers(self) -> None:
+        self.assertEqual(
+            _normalize_ats_token("workday", "https://acme.wd5.myworkdayjobs.com/en-US/External_Site"),
+            "acme:wd5:External_Site",
+        )
+        self.assertEqual(_normalize_ats_token("smartrecruiters", "AcmeTech"), "AcmeTech")
+        self.assertTrue(_is_valid_ats_token("acme:wd1:External", "workday"))
+        self.assertTrue(_is_valid_ats_token("AcmeTech", "smartrecruiters"))
+        self.assertTrue(_is_valid_ats_token("acmecorp", "bamboohr"))
+        for bad_tok, ats in (
+            ("../etc/passwd", ""),
+            ("bad/token", ""),
+            ("acme:wd1:../evil", "workday"),
+            ("acme:wd0:site", "workday"),
+            ("", "smartrecruiters"),
+        ):
+            self.assertFalse(_is_valid_ats_token(bad_tok, ats), f"Expected invalid: {bad_tok} ({ats})")
+
+        # Mock SmartRecruiters
+        sr_list = {
+            "content": [
+                {
+                    "id": "9001",
+                    "name": "Staff Solutions Engineer",
+                    "releasedDate": "2026-12-01T10:00:00Z",
+                    "location": {"city": "Denver", "region": "CO", "country": "us", "remote": True, "fullLocation": "Remote, US"},
+                }
+            ]
+        }
+        sr_detail = {
+            "postingUrl": "https://jobs.smartrecruiters.com/AcmeTech/9001-staff-solutions-engineer",
+            "jobAd": {
+                "sections": {
+                    "jobDescription": {"text": "<p>Lead customer integrations and Playwright quality gates. Salary $140,000 - $165,000.</p>"},
+                }
+            },
+        }
+        with mock.patch("passion_scout._fetch_json", side_effect=[sr_list, sr_detail]):
+            sr_jobs = _fetch_board_smartrecruiters(
+                {"company": "AcmeTech", "ats": "smartrecruiters", "token": "AcmeTech", "domain_id": "cloud-devtools"},
+                "Cloud & DevTools",
+            )
+        self.assertEqual(len(sr_jobs), 1)
+        self.assertEqual(sr_jobs[0]["role"], "Staff Solutions Engineer")
+        self.assertEqual(sr_jobs[0]["salary_range"], "$140,000 - $165,000")
+        self.assertIn("Playwright quality gates", sr_jobs[0]["jd_text"])
+        self.assertEqual(sr_jobs[0]["job_url"], sr_detail["postingUrl"])
+
+        # Mock BambooHR
+        bb_list = {
+            "result": [
+                {
+                    "id": "42",
+                    "jobOpeningName": "Implementation Specialist",
+                    "isRemote": True,
+                    "locationType": "1",
+                    "location": {"city": "Remote", "state": "CO", "country": "United States"},
+                }
+            ]
+        }
+        bb_detail = {
+            "result": {
+                "jobOpening": {
+                    "description": "<p>Own partner onboarding and API troubleshooting for customers.</p>",
+                    "compensation": "$125,000 - $145,000",
+                    "datePosted": "2026-12-02",
+                    "jobOpeningShareUrl": "https://acmecorp.bamboohr.com/careers/42",
+                }
+            }
+        }
+        with mock.patch("passion_scout._fetch_bamboohr_json", side_effect=[bb_list, bb_detail]):
+            bb_jobs = _fetch_board_bamboohr(
+                {"company": "Acme Corp", "ats": "bamboohr", "token": "acmecorp", "domain_id": "edtech-learning"},
+                "EdTech",
+            )
+        self.assertEqual(len(bb_jobs), 1)
+        self.assertEqual(bb_jobs[0]["salary_range"], "$125,000 - $145,000")
+        self.assertIn("partner onboarding", bb_jobs[0]["jd_text"])
+
+        # Mock Workday
+        wd_list = {
+            "total": 1,
+            "jobPostings": [
+                {
+                    "title": "Quality Integration Lead",
+                    "externalPath": "/job/Remote/Quality-Integration-Lead_REQ-100",
+                    "locationsText": "Remote",
+                    "bulletFields": ["REQ-100"],
+                }
+            ],
+        }
+        wd_detail = {
+            "jobPostingInfo": {
+                "title": "Quality Integration Lead",
+                "jobDescription": "<p>Build Playwright E2E regression suites. Base pay $135,000 - $155,000.</p>",
+                "location": "Remote, US",
+                "remoteType": "Remote",
+                "startDate": "2026-12-01",
+                "jobReqId": "REQ-100",
+                "externalUrl": "https://acme.wd1.myworkdayjobs.com/External/job/Remote/Quality-Integration-Lead_REQ-100",
+            }
+        }
+        with (
+            mock.patch("passion_scout._post_workday_json", return_value=wd_list),
+            mock.patch("passion_scout._fetch_json", return_value=wd_detail),
+        ):
+            wd_jobs = _fetch_board_workday(
+                {"company": "Acme Learning", "ats": "workday", "token": "acme:wd1:External", "domain_id": "edtech-learning"},
+                "EdTech",
+            )
+        self.assertEqual(len(wd_jobs), 1)
+        self.assertEqual(wd_jobs[0]["salary_range"], "$135,000 - $155,000")
+        self.assertEqual(wd_jobs[0]["location"], "Remote, US")
+        self.assertIn("Playwright E2E", wd_jobs[0]["jd_text"])
+
+    def test_himalayas_workingnomads_launchers_and_linkedin_diversity(self) -> None:
+        h_payload = {
+            "jobs": [
+                {
+                    "title": "Solutions Engineer",
+                    "companyName": "Northstar Cloud",
+                    "locationRestrictions": ["United States"],
+                    "minSalary": 130000,
+                    "maxSalary": 160000,
+                    "currency": "USD",
+                    "pubDate": 1796256000,
+                    "description": "<p>Customer onboarding and observability implementation.</p>",
+                    "applicationLink": "https://example.org/jobs/sol-eng",
+                },
+                {
+                    "title": "QA Lead",
+                    "companyName": "Global Remote Co",
+                    "locationRestrictions": [],
+                    "minSalary": None,
+                    "maxSalary": None,
+                    "currency": None,
+                    "pubDate": 1796256000,
+                    "description": "<p>Worldwide remote quality assurance leadership.</p>",
+                    "applicationLink": "https://example.org/jobs/qa-global",
+                },
+                {
+                    "title": "Site Reliability Engineer",
+                    "companyName": "Brazil Only Corp",
+                    "locationRestrictions": ["Brazil"],
+                    "minSalary": 90000,
+                    "maxSalary": 110000,
+                    "currency": "USD",
+                    "pubDate": 1796256000,
+                    "description": "<p>SRE role in Brazil.</p>",
+                    "applicationLink": "https://example.org/jobs/br-sre",
+                },
+            ]
+        }
+        wn_payload = [
+            {
+                "url": "https://example.org/wn/1",
+                "title": "Staff Implementation Engineer",
+                "description": "<p>Lead integrations and remote onboarding.</p>",
+                "company_name": "Summit Systems",
+                "location": "Europe, the U.S., Canada",
+                "pub_date": "2026-12-03T10:00:00Z",
+            },
+            {
+                "url": "https://example.org/wn/2",
+                "title": "QA Lead",
+                "description": "<p>Europe only testing role.</p>",
+                "company_name": "Euro Co",
+                "location": "Europe only",
+                "pub_date": "2026-12-03T10:00:00Z",
+            },
+        ]
+        with mock.patch("job_discovery._fetch_json", side_effect=[h_payload, h_payload, h_payload]):
+            h_jobs = _fetch_himalayas_jobs("")
+        self.assertEqual(len(h_jobs), 2)
+        self.assertEqual(h_jobs[0]["salary_range"], "$130,000 - $160,000")
+        self.assertTrue(all(j["company"] != "Brazil Only Corp" for j in h_jobs))
+
+        with mock.patch("job_discovery._fetch_json", return_value=wn_payload):
+            wn_jobs = _fetch_workingnomads_jobs("")
+        self.assertEqual(len(wn_jobs), 1)
+        self.assertEqual(wn_jobs[0]["company"], "Summit Systems")
+
+        launchers = get_curated_board_launchers()
+        cats = {item.get("category") for item in launchers}
+        self.assertTrue({"linkedin", "indeed", "ziprecruiter", "niche"}.issubset(cats))
+        self.assertTrue(all(str(item.get("url") or "").startswith("https://") for item in launchers))
+        self.assertGreaterEqual(sum(1 for item in launchers if item.get("category") == "linkedin"), 5)
+
+        def _make_li_search_html(start_id: int, count: int) -> str:
+            cards = []
+            for idx in range(count):
+                jid = start_id + idx
+                cards.append(
+                    f'<li><div class="base-card" data-entity-urn="urn:li:jobPosting:{jid}">'
+                    f'<h3 class="base-search-card__title">Solutions Engineer {jid}</h3>'
+                    f'<h4 class="base-search-card__subtitle">Company {jid}</h4>'
+                    f'<span class="job-search-card__location">Remote, United States</span>'
+                    f'<a href="https://www.linkedin.com/jobs/view/{jid}">View</a>'
+                    f'<time datetime="2026-12-03">Today</time></div></li>'
+                )
+            return "<ul>" + "".join(cards) + "</ul>"
+
+        class _FakeResp:
+            def __init__(self, html_body: str) -> None:
+                self._body = html_body.encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def _fake_urlopen(req, timeout=10):
+            url = req.full_url
+            if "seeMoreJobPostings" in url:
+                if "CloudOps" in url:
+                    return _FakeResp(_make_li_search_html(1000, 12))
+                return _FakeResp(_make_li_search_html(2000, 12))
+            return _FakeResp(
+                '<div class="show-more-less-html__markup">Remote US Solutions Engineer leading customer onboarding.</div>'
+            )
+
+        with (
+            mock.patch("job_discovery.urllib.request.urlopen", side_effect=_fake_urlopen),
+            mock.patch("job_discovery.time.sleep", return_value=None),
+        ):
+            li_jobs = _fetch_linkedin_guest_jobs("", "sre-cloudops-resume")
+        li_ids = {j["li_id"] for j in li_jobs}
+        self.assertTrue(any(i.startswith("10") for i in li_ids))
+        self.assertTrue(any(i.startswith("20") for i in li_ids))
+        self.assertGreaterEqual(len(li_ids), 16)
 
 
 if __name__ == "__main__":
