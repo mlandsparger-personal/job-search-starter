@@ -693,6 +693,39 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertTrue(any(i.startswith("20") for i in li_ids))
         self.assertGreaterEqual(len(li_ids), 16)
 
+    def test_gmail_classify_role_closed_finalist_rejection_vs_confirmation(self) -> None:
+        rej_subj = "Thank you for your interest in Northstar Health!"
+        rej_sender = '"Northstar Health" <no-reply@ashbyhq.com>'
+        rej_body = (
+            "Hi Candidate,\n\n"
+            "Thank you for your interest in opportunities with Northstar Health. "
+            "We wanted to let you know as soon as possible that the Sr. Reliability Engineer "
+            "role is unfortunately no longer available. This position received a significant "
+            "amount of interest and the hiring team has recently extended an offer to a finalist.\n\n"
+            "Thank you again for your time, and we wish you the absolute best in finding the right opportunity."
+        )
+        self.assertEqual(classify_email(rej_subj, rej_sender, rej_body), "rejection")
+
+        receipt_subj = "Thank you for your interest in Northstar Health!"
+        receipt_sender = '"Northstar Health" <no-reply@ashbyhq.com>'
+        receipt_body = (
+            "Hi Candidate,\n\n"
+            "Thank you for taking the time to apply to Northstar Health! "
+            "We received your application and our recruiting team will review your experience. "
+            "If you are not selected for this role, keep an eye on our careers page."
+        )
+        self.assertEqual(classify_email(receipt_subj, receipt_sender, receipt_body), "confirmation")
+
+        followup_subj = "Thank you from Northstar Systems"
+        followup_sender = "Recruiter <mail@ats.rippling.com>"
+        followup_body = (
+            "Hi Candidate,\n\n"
+            "Thank you so much for your interest. Unfortunately, the team decided to "
+            "move forward with another candidate who was already in final interviews. "
+            "We wish you the best of luck with your job search."
+        )
+        self.assertEqual(classify_email(followup_subj, followup_sender, followup_body), "rejection")
+
 
 if __name__ == "__main__":
     unittest.main()
