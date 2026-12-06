@@ -55,7 +55,6 @@ from job_discovery import (  # noqa: E402
     _fetch_linkedin_guest_jobs,
     _fetch_remoteok_jobs,
     _fetch_remotive_jobs,
-    _fetch_weworkremotely_jobs,
     _fetch_workingnomads_jobs,
     _is_remote_or_utah,
     _local_linkedin_location,
@@ -1722,8 +1721,8 @@ def agent_harvest_interest_web(
 ) -> Tuple[List[dict], dict]:
     """
     Agent 2: Concurrently search expanded LinkedIn Guest queries (unified polite session
-    to prevent 429 bursts), Himalayas, Working Nomads, Remotive, RemoteOK, We Work Remotely,
-    Jobicy, and Ladders Gmail alerts, tagging results by matching passion domain.
+    to prevent 429 bursts), Himalayas, Working Nomads, Remotive, RemoteOK, Jobicy,
+    and Ladders Gmail alerts, tagging results by matching passion domain.
     """
     norm_track = _normalize_track_id(track_filter)
     dom_map = _domain_lookup(profile)
@@ -1770,7 +1769,6 @@ def agent_harvest_interest_web(
         tasks.append(("workingnomads", pool.submit(_fetch_workingnomads_jobs, custom_query)))
         tasks.append(("remotive", pool.submit(_fetch_remotive_jobs, custom_query)))
         tasks.append(("remoteok", pool.submit(_fetch_remoteok_jobs, custom_query)))
-        tasks.append(("weworkremotely", pool.submit(_fetch_weworkremotely_jobs, custom_query)))
         tasks.append(("jobicy", pool.submit(_fetch_jobicy_jobs, custom_query)))
         tasks.append(("ladders", pool.submit(_fetch_ladders_from_gmail, custom_query)))
 

@@ -795,22 +795,6 @@ def _fetch_remotive_jobs(custom_query: str = "") -> List[dict]:
     return results
 
 
-_WWR_CATEGORY_PREFIXES = {
-    "programming",
-    "design",
-    "devops and sysadmin",
-    "customer support",
-    "management and finance",
-    "product",
-    "sales and marketing",
-    "full-stack programming",
-    "front-end programming",
-    "back-end programming",
-    "all other remote",
-    "other",
-}
-
-
 def _clean_company_name(company: str) -> str:
     """Clean job board suffixes like 'External Website' from scraped company names."""
     cleaned = html.unescape((company or "").strip())
@@ -857,65 +841,6 @@ def _fetch_remoteok_jobs(custom_query: str = "") -> List[dict]:
                 "posted_at": posted,
                 "updated_at": posted,
                 "salary_range": sal_str,
-                "jd_text": desc[:6000],
-                "jd_snippet": desc[:650],
-            }
-        )
-    return results
-
-
-def _fetch_weworkremotely_jobs(custom_query: str = "") -> List[dict]:
-    """Fetch open-market remote roles from We Work Remotely's public RSS feed."""
-    import xml.etree.ElementTree as ET
-    req = urllib.request.Request(
-        "https://weworkremotely.com/remote-jobs.rss",
-        headers={"User-Agent": "Mozilla/5.0"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-        root = ET.fromstring(raw)
-    except Exception:
-        return []
-    results = []
-    for item in root.findall("./channel/item")[:80]:
-        full_title = html.unescape((item.findtext("title") or "").strip())
-        item_cat = html.unescape((item.findtext("category") or "").strip())
-        full_title = re.sub(r"^\[[^\]]{2,40}\]\s*", "", full_title).strip()
-        if item_cat and full_title.lower().startswith(item_cat.lower() + ":"):
-            full_title = full_title[len(item_cat) + 1 :].strip()
-        elif full_title.count(":") >= 2:
-            first_seg, rest = full_title.split(":", 1)
-            if first_seg.strip().lower() in _WWR_CATEGORY_PREFIXES:
-                full_title = rest.strip()
-
-        if ":" in full_title:
-            company, title = [p.strip() for p in full_title.split(":", 1)]
-        else:
-            company, title = "Remote Employer", full_title
-        company = _clean_company_name(company) or "Remote Employer"
-        title = html.unescape(title).strip()
-
-        link = (item.findtext("link") or "").strip()
-        desc = _strip_html(item.findtext("description") or "")
-        region = (item.findtext("region") or "Remote").strip() or "Remote"
-        if not _is_remote_or_utah(region, title):
-            continue
-        if not _matches_role_relevance(title, desc, custom_query, company):
-            continue
-        pub = (item.findtext("pubDate") or "")[:16]
-        results.append(
-            {
-                "id": f"wwr-{_stable_id_hash(link or full_title)}",
-                "source": "We Work Remotely",
-                "company": company,
-                "role": title,
-                "location": region,
-                "job_url": link,
-                "url": link,
-                "posted_at": pub,
-                "updated_at": pub,
-                "salary_range": "",
                 "jd_text": desc[:6000],
                 "jd_snippet": desc[:650],
             }
@@ -1465,7 +1390,7 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
     Search open-market live job boards in parallel, compute the candidate's ATS Fit Score &
     best Resume Track for each listing, and cache the results in `tracker/discovered_jobs.json`.
     By default (`include_curated_boards=False`), searches broad open-market sources only
-    (LinkedIn Live, Ladders Gmail Alerts, Remotive, Jobicy, RemoteOK, We Work Remotely)
+    (LinkedIn Live, Ladders Gmail Alerts, Himalayas, Working Nomads, Remotive, Jobicy, RemoteOK)
     rather than confining results to specific company boards.
     """
     norm_track = _normalize_track_id(track_filter)
@@ -1480,7 +1405,6 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
             pool.submit(_fetch_remotive_jobs, custom_query),
             pool.submit(_fetch_jobicy_jobs, custom_query),
             pool.submit(_fetch_remoteok_jobs, custom_query),
-            pool.submit(_fetch_weworkremotely_jobs, custom_query),
         ]
         if include_curated_boards:
             for b in GREENHOUSE_BOARDS:
@@ -1621,6 +1545,10 @@ def load_cached_discovered_jobs() -> dict:
             valid_jobs = []
             seen_comp_role = set()
             for j in data.get("jobs", []):
+                src_low = (j.get("source") or "").strip().lower()
+                raw_j_url = (j.get("url") or j.get("job_url") or "").strip().lower()
+                if src_low == "we work remotely" or "weworkremotely.com" in raw_j_url:
+                    continue
                 j["company"] = _clean_company_name(j.get("company") or "")
                 dedupe_key = (slugify(j.get("company") or ""), slugify(j.get("role") or ""))
                 if dedupe_key in seen_comp_role:
