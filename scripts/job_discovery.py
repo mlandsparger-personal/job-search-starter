@@ -29,13 +29,14 @@ import html
 import json
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from job_manager import (
     TRACKS_DIR,
@@ -50,6 +51,8 @@ from slack_notify import load_sync_state, save_sync_state
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DISCOVERED_CACHE_PATH = ROOT_DIR / "tracker" / "discovered_jobs.json"
+ATS_COMPANY_CACHE_PATH = ROOT_DIR / "tracker" / "ats_company_cache.json"
+_ATS_CACHE_LOCK = threading.Lock()
 
 # Target Greenhouse public boards for broad cloud, observability, EdTech & climate tech employers
 GREENHOUSE_BOARDS = [
@@ -101,10 +104,15 @@ RELEVANCE_TERMS = [
     "release manager",
     "solutions engineer",
     "forward deployed",
+    "forward deployed product manager",
+    "resident solutions architect",
+    "integration engineer",
     "partner solutions",
     "onboarding",
     "implementation",
     "integration",
+    "enablement",
+    "platform operations",
     "edtech",
     "technical operations",
     "director of technology",
@@ -555,7 +563,7 @@ def _fetch_linkedin_guest_jobs(
             queries.append(("Director of Technology OR IT Director OR Head of IT", local_loc, ""))
     else:
         queries = [
-            ("Forward Deployed Engineer OR Partner Solutions Engineer OR Solutions Architect", "United States", "2"),
+            ("Forward Deployed Engineer OR Resident Solutions Architect OR Integration Engineer OR Partner Solutions", "United States", "2"),
             ("Implementation Lead OR Technical Implementation OR Onboarding Lead", "United States", "2"),
             ("QA Lead OR Quality Engineering Manager OR Test Automation Lead OR Playwright", "United States", "2"),
             ("CloudOps OR Site Reliability Engineer OR Observability OR Grafana OR OpenTelemetry", "United States", "2"),
@@ -1115,6 +1123,749 @@ def _fetch_ladders_from_gmail(custom_query: str = "") -> List[dict]:
     return results
 
 
+# ---------------------------------------------------------------------------
+# Universal Direct-ATS Resolver, WWR Lead Radar -> Direct ATS & HN Who's Hiring
+# ---------------------------------------------------------------------------
+
+_SAFE_ATS_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,50}$")
+_COMMON_FIRST_WORD_STOPS = frozenset(
+    {
+        "first", "united", "national", "global", "american", "modern", "future",
+        "smart", "cloud", "digital", "prime", "general", "pacific", "atlantic",
+        "summit", "apex", "open", "true", "next", "clear", "direct", "better",
+    }
+)
+_AGGREGATOR_OR_GENERIC_HOSTS = (
+    "greenhouse.io", "ashbyhq.com", "lever.co", "workable.com", "rippling.com",
+    "myworkdayjobs.com", "smartrecruiters.com", "bamboohr.com", "jobvite.com",
+    "weworkremotely.com", "himalayas.app", "jobicy.com", "remoteok.com", "remotive.com",
+    "workingnomads.com", "linkedin.com", "indeed.com", "ziprecruiter.com", "theladders.com",
+    "github.com", "youtube.com", "youtu.be", "twitter.com", "x.com", "ycombinator.com",
+    "cloudflare.com", "cloudfront.net", "amazonaws.com", "bit.ly", "t.co",
+    "mailchi.mp", "hubspot.com", "typeform.com", "google.com", "forms.gle",
+)
+_TITLE_STOP_WORDS = frozenset(
+    {
+        "senior", "staff", "lead", "principal", "junior", "associate", "remote",
+        "usa", "the", "and", "for", "with", "opportunity", "full", "time",
+        "in", "on", "at", "to", "of", "by", "as", "is", "or", "an", "us", "uk", "ii", "iii", "iv",
+    }
+)
+_DIRECT_ATS_POSITIVE_TTL = 30 * 86400
+_DIRECT_ATS_NEGATIVE_TTL = 7 * 86400
+
+
+def _extract_salary_safe(text: str) -> str:
+    try:
+        from resume_tailor import extract_salary_from_text
+        return extract_salary_from_text(text)
+    except Exception:
+        m = re.search(r"\$\d{2,3},\d{3}(?:\s*[-–]\s*\$\d{2,3},\d{3})?", text or "")
+        return m.group(0) if m else ""
+
+
+def _is_direct_ats_url(url: str) -> bool:
+    u = (url or "").strip().lower()
+    return any(
+        marker in u
+        for marker in (
+            "greenhouse.io",
+            "ashbyhq.com",
+            "lever.co",
+            "apply.workable.com",
+            "ats.rippling.com",
+            "myworkdayjobs.com",
+            "smartrecruiters.com",
+            "gh_jid=",
+        )
+    )
+
+
+def _load_ats_company_cache() -> dict:
+    with _ATS_CACHE_LOCK:
+        if ATS_COMPANY_CACHE_PATH.exists():
+            try:
+                data = json.loads(ATS_COMPANY_CACHE_PATH.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+
+def _save_ats_company_cache(cache: dict) -> None:
+    with _ATS_CACHE_LOCK:
+        try:
+            ATS_COMPANY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            ATS_COMPANY_CACHE_PATH.write_text(json.dumps(cache, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+
+def _lookup_known_board(company: str) -> Optional[tuple]:
+    """Return cached or watchlist/seed (ats, token) for a company name when known."""
+    norm = re.sub(r"[^a-z0-9]+", "", (company or "").lower())
+    if not norm:
+        return None
+
+    for b in GREENHOUSE_BOARDS:
+        if re.sub(r"[^a-z0-9]+", "", (b.get("company") or "").lower()) == norm:
+            return ("greenhouse", b["token"])
+    for b in ASHBY_BOARDS:
+        if re.sub(r"[^a-z0-9]+", "", (b.get("company") or "").lower()) == norm:
+            return ("ashby", b["token"])
+
+    prof_path = ROOT_DIR / "master" / "profile.json"
+    if prof_path.exists():
+        try:
+            prof = json.loads(prof_path.read_text(encoding="utf-8"))
+            for w in (prof.get("passion_profile") or {}).get("watchlist") or []:
+                ats = str(w.get("ats") or "").strip().lower()
+                tok = str(w.get("token") or "").strip()
+                w_norm = re.sub(r"[^a-z0-9]+", "", str(w.get("company") or "").lower())
+                if w_norm == norm and ats in ("greenhouse", "ashby", "lever", "workable", "rippling") and tok:
+                    return (ats, tok)
+        except Exception:
+            pass
+    return None
+
+
+def _candidate_ats_slugs(company: str, jd_text: str = "") -> List[str]:
+    """Generate safe, bounded candidate ATS board slugs for an unknown employer."""
+    clean = _clean_company_name(company)
+    stripped = re.sub(
+        r"[\s,]+(?:inc\.?|llc|l\.l\.c\.|ltd\.?|corp\.?|corporation|company|co\.|group|holdings|"
+        r"technologies|technology|solutions|systems|labs|software|ai)$",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    ).strip(" ,.-")
+    base_name = stripped if len(stripped) >= 3 else clean
+    base = re.sub(r"[^a-z0-9]+", "", base_name.lower())
+    dash = re.sub(r"[^a-z0-9]+", "-", base_name.lower()).strip("-")
+    words = [re.sub(r"[^a-z0-9]+", "", w.lower()) for w in base_name.split() if w.strip()]
+    first = words[0] if words else ""
+
+    raw_cands: List[str] = []
+    if base:
+        raw_cands.append(base)
+    if dash and dash != base:
+        raw_cands.append(dash)
+    if first and len(first) >= 5 and first not in _COMMON_FIRST_WORD_STOPS and first != base:
+        raw_cands.append(first)
+
+    for url_m in re.findall(r"https?://([a-z0-9.-]+)", jd_text or "", flags=re.IGNORECASE):
+        host = url_m.lower().lstrip("www.")
+        if not host or any(host == d or host.endswith("." + d) for d in _AGGREGATOR_OR_GENERIC_HOSTS):
+            continue
+        labels = [lbl for lbl in host.split(".") if lbl and lbl not in ("www", "careers", "jobs", "apply")]
+        if len(labels) >= 2:
+            stem = re.sub(r"[^a-z0-9-]+", "", labels[-2])
+            if stem and stem not in raw_cands:
+                raw_cands.append(stem)
+
+    if base:
+        for suf in ("work", "hq", "labs", "inc", "ai", "io"):
+            raw_cands.append(f"{base}{suf}")
+
+    out: List[str] = []
+    seen = set()
+    for c in raw_cands:
+        cand = c.strip().lower()
+        if ".." in cand or "/" in cand or not _SAFE_ATS_SLUG_RE.fullmatch(cand):
+            continue
+        if cand not in seen:
+            seen.add(cand)
+            out.append(cand)
+        if len(out) >= 7:
+            break
+    return out
+
+
+def _title_tokens(title: str) -> set:
+    return {
+        w
+        for w in re.findall(r"[a-z0-9]{2,}", (title or "").lower())
+        if w not in _TITLE_STOP_WORDS
+    }
+
+
+def _title_overlap_score(target_role: str, candidate_title: str) -> float:
+    t_words = _title_tokens(target_role)
+    if not t_words:
+        return 0.0
+    c_words = _title_tokens(candidate_title)
+    if not c_words:
+        return 0.0
+    return len(t_words.intersection(c_words)) / float(len(t_words))
+
+
+def _probe_company_ats_jobs(ats: str, token: str) -> Optional[List[dict]]:
+    """Query an employer's free public ATS job list API; return None if board missing, else list."""
+    a = (ats or "").strip().lower()
+    t = (token or "").strip().lower()
+    if ".." in t or "/" in t or not _SAFE_ATS_SLUG_RE.fullmatch(t):
+        return None
+    qt = urllib.parse.quote(t, safe="")
+
+    if a == "greenhouse":
+        data = _fetch_json(f"https://boards-api.greenhouse.io/v1/boards/{qt}/jobs", timeout=5)
+        jobs = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(jobs, list) or not jobs:
+            return None
+        out = []
+        for j in jobs:
+            loc = ((j.get("location") or {}).get("name") or "").strip() or "United States"
+            out.append({
+                "id": j.get("id"),
+                "title": (j.get("title") or "").strip(),
+                "location": loc,
+                "url": (j.get("absolute_url") or f"https://boards.greenhouse.io/{qt}/jobs/{j.get('id')}").strip(),
+                "is_remote": "remote" in loc.lower(),
+                "posted_at": (j.get("updated_at") or j.get("first_published") or "")[:10],
+                "jd_text": "",
+                "salary_range": "",
+            })
+        return out
+
+    if a == "ashby":
+        data = _fetch_json(f"https://api.ashbyhq.com/posting-api/job-board/{qt}", timeout=5)
+        jobs = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(jobs, list) or not jobs:
+            return None
+        out = []
+        for j in jobs:
+            is_rem = bool(j.get("isRemote") or str(j.get("workplaceType") or "").lower() == "remote")
+            loc = (j.get("location") or ("Remote" if is_rem else "United States")).strip()
+            sec = [str(s.get("location") or "").strip() for s in (j.get("secondaryLocations") or []) if isinstance(s, dict) and s.get("location")]
+            if sec and "remote" not in loc.lower() and any("remote" in sl.lower() for sl in sec):
+                loc = next(sl for sl in sec if "remote" in sl.lower())
+            desc = (j.get("descriptionPlain") or _strip_html(j.get("descriptionHtml") or "")).strip()
+            comp_sum = ((j.get("compensation") or {}).get("compensationTierSummary") or "").strip()
+            out.append({
+                "id": j.get("id"),
+                "title": (j.get("title") or "").strip(),
+                "location": loc,
+                "url": (j.get("jobUrl") or j.get("applyUrl") or f"https://jobs.ashbyhq.com/{qt}").strip(),
+                "is_remote": is_rem,
+                "posted_at": (j.get("publishedAt") or "")[:10],
+                "jd_text": desc[:6000],
+                "salary_range": comp_sum or _extract_salary_safe(desc),
+            })
+        return out
+
+    if a == "lever":
+        data = _fetch_json(f"https://api.lever.co/v0/postings/{qt}?mode=json", timeout=5)
+        postings = data if isinstance(data, list) else (data.get("data") or data.get("jobs") if isinstance(data, dict) else None)
+        if not isinstance(postings, list) or not postings:
+            return None
+        out = []
+        for j in postings:
+            if not isinstance(j, dict):
+                continue
+            cats = j.get("categories") or {}
+            is_rem = str(j.get("workplaceType") or "").lower() == "remote"
+            loc = str(cats.get("location") or ("Remote" if is_rem else "United States")).strip()
+            desc = str(j.get("descriptionPlain") or _strip_html(j.get("description") or "")).strip()
+            sr = j.get("salaryRange") or {}
+            sal_str = ""
+            if isinstance(sr, dict) and sr.get("min") and sr.get("max"):
+                try:
+                    vmin, vmax = int(float(sr["min"])), int(float(sr["max"]))
+                    if 30000 <= vmin <= vmax <= 999000:
+                        sal_str = f"${vmin:,} - ${vmax:,}"
+                except Exception:
+                    pass
+            posted = ""
+            if isinstance(j.get("createdAt"), (int, float)) and j["createdAt"] > 0:
+                try:
+                    posted = datetime.datetime.fromtimestamp(j["createdAt"] / 1000.0, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+                except Exception:
+                    posted = ""
+            out.append({
+                "id": j.get("id"),
+                "title": (j.get("text") or j.get("title") or "").strip(),
+                "location": loc,
+                "url": (j.get("hostedUrl") or j.get("applyUrl") or f"https://jobs.lever.co/{qt}").strip(),
+                "is_remote": is_rem,
+                "posted_at": posted,
+                "jd_text": desc[:6000],
+                "salary_range": sal_str or _extract_salary_safe(desc),
+            })
+        return out
+
+    if a == "workable":
+        data = _fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{qt}", timeout=5)
+        jobs = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(jobs, list) or not jobs:
+            return None
+        out = []
+        for j in jobs:
+            is_rem = bool(j.get("telecommuting"))
+            loc_parts = [str(j.get(k) or "").strip() for k in ("city", "state", "country") if j.get(k)]
+            loc = ", ".join(loc_parts) or ("Remote" if is_rem else "United States")
+            if is_rem and "remote" not in loc.lower():
+                loc = f"Remote ({loc})"
+            out.append({
+                "id": j.get("shortcode") or j.get("code") or "",
+                "title": (j.get("title") or "").strip(),
+                "location": loc,
+                "url": (j.get("url") or j.get("application_url") or f"https://apply.workable.com/{qt}/").strip(),
+                "is_remote": is_rem,
+                "posted_at": (j.get("published_on") or j.get("created_at") or "")[:10],
+                "jd_text": "",
+                "salary_range": "",
+            })
+        return out
+
+    if a == "rippling":
+        data = _fetch_json(f"https://api.rippling.com/platform/api/ats/v1/board/{qt}/jobs", timeout=5)
+        jobs = data if isinstance(data, list) else (data.get("items") or data.get("jobs") or data.get("results") if isinstance(data, dict) else None)
+        if not isinstance(jobs, list) or not jobs:
+            return None
+        out = []
+        for j in jobs:
+            if not isinstance(j, dict):
+                continue
+            wl = j.get("workLocation") or j.get("location") or {}
+            loc = wl if isinstance(wl, str) else (str(wl.get("label") or wl.get("name") or "") if isinstance(wl, dict) else "")
+            is_rem = "remote" in loc.lower()
+            out.append({
+                "id": j.get("uuid") or j.get("id") or "",
+                "title": (j.get("name") or j.get("title") or "").strip(),
+                "location": loc or ("Remote" if is_rem else "United States"),
+                "url": (j.get("url") or f"https://ats.rippling.com/{qt}").strip(),
+                "is_remote": is_rem,
+                "posted_at": str(j.get("updatedAt") or j.get("createdAt") or "")[:10],
+                "jd_text": "",
+                "salary_range": "",
+            })
+        return out
+
+    return None
+
+
+def resolve_direct_ats_job(company: str, role: str, jd_hint: str = "") -> Optional[dict]:
+    """
+    Resolve an employer + role title to its FREE, direct official ATS application page
+    across Greenhouse, Ashby, Lever, Workable, or Rippling (with 30d/7d persistent cache).
+    Returns None if unresolvable, or {"rejected_location": True} if real posting fails location filter.
+    """
+    clean_comp = _clean_company_name(company)
+    if not clean_comp or not (role or "").strip():
+        return None
+    cache_key = re.sub(r"[^a-z0-9]+", "", clean_comp.lower())
+    if not cache_key:
+        return None
+
+    now_ts = time.time()
+    cache = _load_ats_company_cache()
+    cached_entry = cache.get(cache_key) if isinstance(cache, dict) else None
+
+    board_pair: Optional[tuple] = None
+    board_jobs: Optional[List[dict]] = None
+
+    known = _lookup_known_board(clean_comp)
+    if known:
+        board_pair = known
+        board_jobs = _probe_company_ats_jobs(known[0], known[1])
+
+    if board_jobs is None and isinstance(cached_entry, dict):
+        ts = float(cached_entry.get("ts") or 0)
+        if cached_entry.get("ats") and cached_entry.get("token") and (now_ts - ts) <= _DIRECT_ATS_POSITIVE_TTL:
+            board_pair = (cached_entry["ats"], cached_entry["token"])
+            board_jobs = _probe_company_ats_jobs(cached_entry["ats"], cached_entry["token"])
+        elif cached_entry.get("miss") and (now_ts - ts) <= _DIRECT_ATS_NEGATIVE_TTL:
+            return None
+
+    if board_jobs is None:
+        slugs = _candidate_ats_slugs(clean_comp, jd_hint)
+        for idx, slug in enumerate(slugs):
+            ats_order = ("greenhouse", "ashby", "lever", "workable", "rippling") if idx < 2 else ("greenhouse", "ashby", "lever")
+            for ats_name in ats_order:
+                jobs = _probe_company_ats_jobs(ats_name, slug)
+                if jobs:
+                    board_pair = (ats_name, slug)
+                    board_jobs = jobs
+                    cache[cache_key] = {"ats": ats_name, "token": slug, "company": clean_comp, "ts": int(now_ts)}
+                    _save_ats_company_cache(cache)
+                    break
+            if board_jobs:
+                break
+
+        if not board_jobs:
+            cache[cache_key] = {"miss": True, "company": clean_comp, "ts": int(now_ts)}
+            _save_ats_company_cache(cache)
+            return None
+
+    assert board_pair is not None
+    ats, token = board_pair
+
+    scored_cands: List[Tuple[tuple, dict]] = []
+    for item in board_jobs:
+        ov = _title_overlap_score(role, item.get("title") or "")
+        if ov < 0.55:
+            continue
+        ok_pre, _ = _is_remote_or_utah(
+            item.get("location") or "",
+            item.get("title") or "",
+            "",
+            is_remote_flag=bool(item.get("is_remote")),
+        )
+        exact_boost = 1 if (item.get("title") or "").strip().lower() == role.strip().lower() else 0
+        scored_cands.append(((round(ov, 2), 1 if ok_pre else 0, exact_boost), item))
+
+    if not scored_cands:
+        return None
+
+    scored_cands.sort(key=lambda pair: pair[0], reverse=True)
+    best = dict(scored_cands[0][1])
+
+    resolved_loc = best.get("location") or "United States"
+    resolved_url = best.get("url") or ""
+    resolved_jd = best.get("jd_text") or ""
+    resolved_sal = best.get("salary_range") or ""
+    resolved_rem = bool(best.get("is_remote"))
+    resolved_title = best.get("title") or role
+    resolved_posted = best.get("posted_at") or ""
+
+    if ats == "greenhouse" and best.get("id"):
+        qt = urllib.parse.quote(token, safe="")
+        jid_q = urllib.parse.quote(str(best["id"]), safe="")
+        detail = _fetch_json(f"https://boards-api.greenhouse.io/v1/boards/{qt}/jobs/{jid_q}", timeout=5)
+        if isinstance(detail, dict):
+            resolved_title = (detail.get("title") or resolved_title).strip()
+            resolved_url = (detail.get("absolute_url") or resolved_url).strip()
+            det_loc = ((detail.get("location") or {}).get("name") or resolved_loc).strip()
+            offices = [str(o.get("name") or "").strip() for o in (detail.get("offices") or []) if isinstance(o, dict) and o.get("name")]
+            if det_loc.lower() == "remote" and offices:
+                det_loc = f"Remote ({', '.join(offices[:2])})"
+            resolved_loc = det_loc
+            resolved_rem = "remote" in resolved_loc.lower()
+            resolved_jd = _strip_html(detail.get("content") or "")[:6000]
+            for pr in detail.get("pay_input_ranges") or []:
+                if isinstance(pr, dict) and pr.get("min_cents") and pr.get("max_cents"):
+                    try:
+                        vmin = int(pr["min_cents"]) // 100
+                        vmax = int(pr["max_cents"]) // 100
+                        if 30000 <= vmin <= vmax <= 999000:
+                            resolved_sal = f"${vmin:,} - ${vmax:,}"
+                            break
+                    except Exception:
+                        pass
+            if not resolved_sal:
+                resolved_sal = _extract_salary_safe(resolved_jd)
+            if detail.get("updated_at"):
+                resolved_posted = str(detail["updated_at"])[:10]
+
+    ok_final, norm_loc = _is_remote_or_utah(
+        resolved_loc,
+        resolved_title,
+        resolved_jd,
+        is_remote_flag=resolved_rem,
+    )
+    if not ok_final:
+        return {"rejected_location": True}
+
+    return {
+        "ats": ats,
+        "token": token,
+        "company": clean_comp,
+        "role": resolved_title,
+        "location": norm_loc or resolved_loc,
+        "url": resolved_url,
+        "jd_text": resolved_jd,
+        "salary_range": resolved_sal,
+        "posted_at": resolved_posted,
+    }
+
+
+_WWR_RADAR_CATEGORY_PREFIXES = {
+    "programming", "design", "devops and sysadmin", "customer support",
+    "management and finance", "product", "sales and marketing",
+    "full-stack programming", "front-end programming", "back-end programming",
+    "all other remote", "other",
+}
+
+
+def _fetch_wwr_direct_ats_leads(custom_query: str = "") -> List[dict]:
+    """
+    Use WWR's public RSS feed strictly as a company+role discovery radar, then resolve
+    each matching posting straight to the employer's FREE direct ATS URL.
+    Never emits any `weworkremotely.com` link.
+    """
+    import xml.etree.ElementTree as ET
+
+    req = urllib.request.Request(
+        "https://weworkremotely.com/remote-jobs.rss",
+        headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) JobSearchCommandCenter/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        root = ET.fromstring(raw)
+    except Exception:
+        return []
+
+    leads: List[dict] = []
+    seen_pairs = set()
+    for item in root.findall("./channel/item"):
+        full_title = html.unescape((item.findtext("title") or "").strip())
+        item_cat = html.unescape((item.findtext("category") or "").strip())
+        full_title = re.sub(r"^\[[^\]]{2,40}\]\s*", "", full_title).strip()
+        if item_cat and full_title.lower().startswith(item_cat.lower() + ":"):
+            full_title = full_title[len(item_cat) + 1 :].strip()
+        elif full_title.count(":") >= 2:
+            first_seg, rest = full_title.split(":", 1)
+            if first_seg.strip().lower() in _WWR_RADAR_CATEGORY_PREFIXES:
+                full_title = rest.strip()
+        if ":" not in full_title:
+            continue
+        company, title = [p.strip() for p in full_title.split(":", 1)]
+        company = _clean_company_name(company)
+        title = html.unescape(title).strip()
+        if not company or not title:
+            continue
+
+        desc = _strip_html(item.findtext("description") or "")
+        region = (item.findtext("region") or "Remote").strip() or "Remote"
+        reg_low = region.lower()
+        is_us_or_global_wwr = bool(
+            re.search(r"\b(?:usa|united states|anywhere|worldwide|north america|remote)\b|u\.s\.", reg_low)
+        )
+        reg_input = region if ("remote" in reg_low or not is_us_or_global_wwr) else f"Remote ({region})"
+        ok_pre, _ = _is_remote_or_utah(reg_input, title, desc, is_remote_flag=is_us_or_global_wwr)
+        if not ok_pre:
+            continue
+        if not _matches_role_relevance(title, desc, custom_query, company):
+            continue
+
+        key = (company.lower(), title.lower())
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+        leads.append({
+            "company": company,
+            "role": title,
+            "desc": desc,
+            "pub": (item.findtext("pubDate") or "")[:16],
+        })
+        if len(leads) >= 16:
+            break
+
+    if not leads:
+        return []
+
+    def _resolve_lead(lead: dict) -> Optional[dict]:
+        resolved = resolve_direct_ats_job(lead["company"], lead["role"], lead["desc"])
+        if not resolved or resolved.get("rejected_location"):
+            return None
+        direct_url = (resolved.get("url") or "").strip()
+        if not direct_url or "weworkremotely.com" in direct_url.lower():
+            return None
+        jd_final = resolved.get("jd_text") or lead["desc"]
+        sal_final = resolved.get("salary_range") or _extract_salary_safe(jd_final)
+        posted = resolved.get("posted_at") or lead["pub"]
+        return {
+            "id": f"direct-{resolved['ats']}-{resolved['token']}-{_stable_id_hash(direct_url)}",
+            "source": f"Direct ATS ({resolved['ats'].title()} — Lead Radar)",
+            "company": resolved["company"],
+            "role": resolved["role"],
+            "location": resolved["location"],
+            "job_url": direct_url,
+            "url": direct_url,
+            "posted_at": posted,
+            "updated_at": posted,
+            "salary_range": sal_final,
+            "jd_text": jd_final[:6000],
+            "jd_snippet": jd_final[:650],
+            "direct_ats_resolved": True,
+            "resolved_ats": {
+                "ats": resolved["ats"],
+                "token": resolved["token"],
+                "company": resolved["company"],
+            },
+        }
+
+    results: List[dict] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        for res in pool.map(_resolve_lead, leads):
+            if res:
+                results.append(res)
+    return results
+
+
+def _upgrade_jobs_to_direct_ats(jobs: List[dict], max_probes: int = 8) -> List[dict]:
+    """Upgrade eligible open-market aggregator job cards to direct free employer ATS URLs."""
+    probe_indices: List[int] = []
+    for idx, j in enumerate(jobs):
+        url_cur = (j.get("job_url") or j.get("url") or "").strip()
+        comp_cur = _clean_company_name(j.get("company") or "")
+        if not comp_cur or comp_cur.lower() in ("remote employer", "ladders ($100k+ alert)"):
+            continue
+        if j.get("direct_ats_resolved") or _is_direct_ats_url(url_cur):
+            continue
+        probe_indices.append(idx)
+        if len(probe_indices) >= max_probes:
+            break
+
+    if not probe_indices:
+        return jobs
+
+    def _try_idx(i: int) -> tuple:
+        j = jobs[i]
+        return i, resolve_direct_ats_job(j.get("company") or "", j.get("role") or "", j.get("jd_text") or "")
+
+    drop_indices = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for i, resolved in pool.map(_try_idx, probe_indices):
+            if not resolved:
+                continue
+            if resolved.get("rejected_location"):
+                drop_indices.add(i)
+                continue
+            direct_url = (resolved.get("url") or "").strip()
+            if not direct_url or "weworkremotely.com" in direct_url.lower():
+                continue
+            j = dict(jobs[i])
+            j["job_url"] = direct_url
+            j["url"] = direct_url
+            j["location"] = resolved["location"] or j.get("location") or "Remote"
+            if resolved.get("jd_text") and len(resolved["jd_text"]) > len(j.get("jd_text") or ""):
+                j["jd_text"] = resolved["jd_text"][:6000]
+                j["jd_snippet"] = resolved["jd_text"][:650]
+            if resolved.get("salary_range") and not j.get("salary_range"):
+                j["salary_range"] = resolved["salary_range"]
+            j["direct_ats_resolved"] = True
+            j["resolved_ats"] = {
+                "ats": resolved["ats"],
+                "token": resolved["token"],
+                "company": resolved["company"],
+            }
+            jobs[i] = j
+
+    if drop_indices:
+        return [j for idx, j in enumerate(jobs) if idx not in drop_indices]
+    return jobs
+
+
+_HN_LOC_MARKER_RE = re.compile(
+    r"\b(remote|onsite|on-?site|hybrid|usa?|united states|full[- ]time|contract)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _fetch_hn_whoishiring_jobs(custom_query: str = "") -> List[dict]:
+    """
+    Search the latest Hacker News 'Ask HN: Who is hiring?' monthly thread via Algolia's
+    keyless API and extract US/Worldwide remote engineering manager, SRE, QA & integration roles.
+    """
+    stories_data = _fetch_json(
+        "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&query=Who+is+hiring&hitsPerPage=3",
+        timeout=8,
+    )
+    stories = stories_data.get("hits") if isinstance(stories_data, dict) else None
+    if not isinstance(stories, list) or not stories:
+        return []
+    story = next(
+        (s for s in stories if "who is hiring" in str(s.get("title") or "").lower() and s.get("objectID")),
+        None,
+    )
+    if not story:
+        return []
+    try:
+        sid = int(story["objectID"])
+    except Exception:
+        return []
+
+    q_param = urllib.parse.quote((custom_query or "").strip() or "remote")
+    comments_data = _fetch_json(
+        f"https://hn.algolia.com/api/v1/search?tags=comment,story_{sid}&query={q_param}&hitsPerPage=100",
+        timeout=8,
+    )
+    hits = comments_data.get("hits") if isinstance(comments_data, dict) else None
+    if not isinstance(hits, list):
+        return []
+
+    results: List[dict] = []
+    for h in hits:
+        if not isinstance(h, dict):
+            continue
+        try:
+            if int(h.get("parent_id") or 0) != sid:
+                continue
+        except Exception:
+            continue
+
+        raw_html = html.unescape(str(h.get("comment_text") or ""))
+        clean_text = _strip_html(raw_html)
+        if not clean_text:
+            continue
+        first_line = next((ln.strip() for ln in clean_text.splitlines() if ln.strip()), "")
+        parts = [p.strip() for p in first_line.split("|") if p.strip()]
+        if len(parts) < 2:
+            continue
+
+        company = _clean_company_name(parts[0][:60])
+        if not company:
+            continue
+
+        if len(parts) >= 3 and _HN_LOC_MARKER_RE.search(parts[1]) and not _HN_LOC_MARKER_RE.search(parts[2]):
+            role_cand = parts[2][:100]
+            loc_cand = parts[1]
+        else:
+            role_cand = parts[1][:100]
+            loc_cand = " | ".join(parts[2:4]) if len(parts) > 2 else first_line
+
+        role_low = role_cand.lower()
+        if not custom_query and any(ex in role_low for ex in EXCLUDE_TITLE_TERMS):
+            continue
+
+        ok_loc, norm_loc = _is_remote_or_utah(
+            loc_cand,
+            role_cand,
+            clean_text,
+            is_remote_flag="remote" in first_line.lower(),
+        )
+        if not ok_loc:
+            continue
+        if not _matches_role_relevance(f"{role_cand} {first_line}", clean_text, custom_query, company):
+            continue
+
+        raw_urls = re.findall(r'https?://[^\s"\'<>)]+', raw_html)
+        clean_urls = [u.rstrip(".,;)") for u in raw_urls]
+        best_url = next((u for u in clean_urls if _is_direct_ats_url(u)), "")
+        if not best_url:
+            best_url = next(
+                (u for u in clean_urls if any(tok in u.lower() for tok in ("/careers", "/jobs", "apply", "lever", "ashby", "greenhouse"))),
+                "",
+            )
+        if not best_url and h.get("objectID"):
+            best_url = f"https://news.ycombinator.com/item?id={h['objectID']}"
+
+        obj_id = str(h.get("objectID") or _stable_id_hash(first_line))
+        posted = str(h.get("created_at") or "")[:10]
+        sal_str = _extract_salary_safe(f"{first_line}\n{clean_text}")
+
+        results.append(
+            {
+                "id": f"hn-{obj_id}",
+                "source": "HN Who's Hiring",
+                "company": company,
+                "role": role_cand,
+                "location": norm_loc,
+                "job_url": best_url,
+                "url": best_url,
+                "posted_at": posted,
+                "updated_at": posted,
+                "salary_range": sal_str,
+                "jd_text": clean_text[:6000],
+                "jd_snippet": clean_text[:650],
+            }
+        )
+    return results
+
+
 def _load_passion_domains_for_launchers() -> List[dict]:
     """Load enabled passion domains sorted by weight descending for dynamic search launchers."""
     domains: List[dict] = []
@@ -1178,59 +1929,133 @@ def get_curated_board_launchers() -> List[dict]:
             {"search": query, "location": loc, "days": str(days)}
         )
 
-    li_fde_q = '("Forward Deployed Engineer" OR "Partner Solutions" OR "Implementation Lead" OR "Onboarding Lead")'
+    def _xray_url(query: str, days_flag: str = "qdr:w") -> str:
+        return "https://www.google.com/search?" + urllib.parse.urlencode(
+            {"q": query, "tbs": days_flag}
+        )
+
+    li_fde_q = '("Forward Deployed Engineer" OR "Resident Solutions Architect" OR "Integration Engineer" OR "Partner Solutions")'
     li_sre_q = '("CloudOps" OR "Site Reliability" OR "Observability" OR "Grafana" OR "OpenTelemetry")'
     li_qa_q = '("Quality Assurance" OR "QA Lead" OR "Quality Engineering Manager" OR "Playwright" OR "Release Engineer")'
     li_impl_q = '("EdTech" OR "OneRoster" OR "SIS" OR "Solutions Engineer" OR "Systems Integration")'
     li_local_q = '("SRE" OR "CloudOps" OR "QA Lead" OR "Solutions Engineer" OR "Implementation")'
 
+    ats_sites = "(site:job-boards.greenhouse.io OR site:jobs.ashbyhq.com OR site:jobs.lever.co)"
+    xray_fde_q = f'{ats_sites} ("Forward Deployed" OR "Integration Engineer" OR "Resident Solutions Architect" OR "Solutions Architect") ("Remote - US" OR "Remote, US" OR "US Remote")'
+    xray_sre_q = f'{ats_sites} ("Staff SRE" OR "Site Reliability" OR "CloudOps" OR "Observability" OR "Grafana") ("Remote - US" OR "Remote, US" OR "United States")'
+    xray_qa_q = f'{ats_sites} ("QA Lead" OR "Quality Engineering Manager" OR "Quality Assurance" OR "Playwright" OR "Release Engineer") ("Remote - US" OR "Remote, US" OR "United States")'
+
     launchers: List[dict] = [
         {
-            "category": "linkedin",
-            "board": "LinkedIn Jobs (Past 24h)",
-            "track": "Forward-Deployed & Partner Solutions",
-            "label": "Remote FDE, Partner Solutions & Implementation Lead",
-            "query": li_fde_q,
-            "notes": "US Remote saved search filtered to Past 24 Hours.",
-            "url": _li_url(li_fde_q, tpr="r86400"),
+            "category": "xray",
+            "board": "Direct ATS X-Ray (Past 7d)",
+            "track": "Forward-Deployed & Integration",
+            "label": "Greenhouse / Ashby / Lever: FDE, Integration Engineer & Solutions Architect",
+            "query": xray_fde_q,
+            "notes": "Searches employers' free direct ATS boards over the last 7 days ($0 paywall).",
+            "url": _xray_url(xray_fde_q, "qdr:w"),
         },
         {
-            "category": "linkedin",
-            "board": "LinkedIn Jobs (Past 24h)",
-            "track": "CloudOps, SRE & Observability",
-            "label": "Remote CloudOps, SRE, Grafana & OpenTelemetry",
-            "query": li_sre_q,
-            "notes": "US Remote saved search filtered to Past 24 Hours.",
-            "url": _li_url(li_sre_q, tpr="r86400"),
+            "category": "xray",
+            "board": "Direct ATS X-Ray (Past 7d)",
+            "track": "Staff SRE, CloudOps & Observability",
+            "label": "Greenhouse / Ashby / Lever: SRE, CloudOps, Grafana & OpenTelemetry",
+            "query": xray_sre_q,
+            "notes": "Searches employers' free direct ATS boards for US Remote SRE/Observability roles.",
+            "url": _xray_url(xray_sre_q, "qdr:w"),
         },
         {
-            "category": "linkedin",
-            "board": "LinkedIn Jobs (Past Week)",
-            "track": "QA Leadership, Playwright & Release",
-            "label": "Remote QA Lead, QE Manager, Playwright & Release",
-            "query": li_qa_q,
-            "notes": "US Remote player-coach QA & release leadership roles (7d).",
-            "url": _li_url(li_qa_q, tpr="r604800"),
-        },
-        {
-            "category": "linkedin",
-            "board": "LinkedIn Jobs (Past Week)",
-            "track": "Implementation, Onboarding & Integrations",
-            "label": "Remote EdTech, OneRoster, Solutions & Integration",
-            "query": li_impl_q,
-            "notes": "US Remote implementation & partner integration roles (7d).",
-            "url": _li_url(li_impl_q, tpr="r604800"),
-        },
-        {
-            "category": "linkedin",
-            "board": "LinkedIn Jobs (Local / Hybrid)",
-            "track": local_loc if local_loc != "United States" else "Home Region",
-            "label": f"Local / Hybrid in {local_loc}: SRE, QA & Solutions",
-            "query": li_local_q,
-            "notes": f"Saved LinkedIn alert scoped to {local_loc} (Past Week).",
-            "url": _li_url(li_local_q, loc=local_loc, remote_only=False, tpr="r604800"),
+            "category": "xray",
+            "board": "Direct ATS X-Ray (Past 7d)",
+            "track": "QA Leadership & Playwright",
+            "label": "Greenhouse / Ashby / Lever: QA Lead, QE Manager & Playwright",
+            "query": xray_qa_q,
+            "notes": "Searches employers' free direct ATS boards for US Remote QA leadership roles.",
+            "url": _xray_url(xray_qa_q, "qdr:w"),
         },
     ]
+
+    dom_top_xray: List[str] = []
+    for dom in domains[:3]:
+        dom_top_xray.extend([str(k).strip() for k in (dom.get("keywords") or [])[:2]])
+    dom_top_xray = list(dict.fromkeys(k for k in dom_top_xray if k))[:6]
+    xray_passion_q = (
+        f'{ats_sites} ({_format_or_terms(dom_top_xray)}) ("Solutions" OR "Implementation" OR "QA" OR "SRE") ("Remote - US" OR "United States")'
+        if dom_top_xray
+        else xray_fde_q
+    )
+    launchers.extend(
+        [
+            {
+                "category": "xray",
+                "board": "Direct ATS X-Ray (Past Month)",
+                "track": "Top Passion Domains",
+                "label": f"Direct ATS Passion Search ({', '.join(d.get('name', '') for d in domains[:3])})",
+                "query": xray_passion_q,
+                "notes": "Finds unknown mission-aligned employers hosting direct ATS boards.",
+                "url": _xray_url(xray_passion_q, "qdr:m"),
+            },
+            {
+                "category": "xray",
+                "board": "Hiring.cafe (Direct ATS Index)",
+                "track": "100K+ Company Career Pages",
+                "label": "Hiring.cafe — Direct-to-ATS Job Index (Zero Paywalls)",
+                "query": '"Forward Deployed" OR "Integration Engineer" OR "Solutions Architect" OR "QA Lead"',
+                "notes": "Aggregates company Greenhouse/Ashby/Lever/Workday pages directly.",
+                "url": "https://hiring.cafe/",
+            },
+        ]
+    )
+
+    launchers.extend(
+        [
+            {
+                "category": "linkedin",
+                "board": "LinkedIn Jobs (Past 24h)",
+                "track": "Forward-Deployed, Architect & Integration",
+                "label": "Remote FDE, Resident Solutions Architect & Integration Engineer",
+                "query": li_fde_q,
+                "notes": "US Remote saved search filtered to Past 24 Hours.",
+                "url": _li_url(li_fde_q, tpr="r86400"),
+            },
+            {
+                "category": "linkedin",
+                "board": "LinkedIn Jobs (Past 24h)",
+                "track": "CloudOps, SRE & Observability",
+                "label": "Remote CloudOps, SRE, Grafana & OpenTelemetry",
+                "query": li_sre_q,
+                "notes": "US Remote saved search filtered to Past 24 Hours.",
+                "url": _li_url(li_sre_q, tpr="r86400"),
+            },
+            {
+                "category": "linkedin",
+                "board": "LinkedIn Jobs (Past Week)",
+                "track": "QA Leadership, Playwright & Release",
+                "label": "Remote QA Lead, QE Manager, Playwright & Release",
+                "query": li_qa_q,
+                "notes": "US Remote player-coach QA & release leadership roles (7d).",
+                "url": _li_url(li_qa_q, tpr="r604800"),
+            },
+            {
+                "category": "linkedin",
+                "board": "LinkedIn Jobs (Past Week)",
+                "track": "Implementation, Onboarding & Integrations",
+                "label": "Remote EdTech, OneRoster, Solutions & Integration",
+                "query": li_impl_q,
+                "notes": "US Remote implementation & partner integration roles (7d).",
+                "url": _li_url(li_impl_q, tpr="r604800"),
+            },
+            {
+                "category": "linkedin",
+                "board": "LinkedIn Jobs (Local / Hybrid)",
+                "track": local_loc if local_loc != "United States" else "Home Region",
+                "label": f"Local / Hybrid in {local_loc}: SRE, QA & Solutions",
+                "query": li_local_q,
+                "notes": f"Saved LinkedIn alert scoped to {local_loc} (Past Week).",
+                "url": _li_url(li_local_q, loc=local_loc, remote_only=False, tpr="r604800"),
+            },
+        ]
+    )
 
     for dom in domains[:4]:
         dom_name = str(dom.get("name") or dom.get("id") or "Passion Domain").strip()
@@ -1251,7 +2076,7 @@ def get_curated_board_launchers() -> List[dict]:
         )
 
     # Indeed 1-click saved searches
-    ind_role_q = '("Forward Deployed" OR "Partner Solutions" OR "Implementation" OR "QA Lead" OR "CloudOps")'
+    ind_role_q = '("Forward Deployed" OR "Resident Solutions Architect" OR "Integration Engineer" OR "Partner Solutions" OR "QA Lead" OR "CloudOps")'
     dom_top_kws: List[str] = []
     for dom in domains[:3]:
         dom_top_kws.extend([str(k).strip() for k in (dom.get("keywords") or [])[:2]])
@@ -1267,7 +2092,7 @@ def get_curated_board_launchers() -> List[dict]:
                 "category": "indeed",
                 "board": "Indeed (USA Remote — 7d)",
                 "track": "Forward-Deployed, QA Lead & CloudOps",
-                "label": "Indeed Remote: FDE, Partner Solutions, QA Lead & CloudOps",
+                "label": "Indeed Remote: FDE, Resident Architect, Integration & QA Lead",
                 "query": ind_role_q,
                 "notes": "Opens Indeed pre-filtered to Remote roles posted in the last 7 days.",
                 "url": _indeed_url(ind_role_q, loc="Remote", days=7),
@@ -1285,7 +2110,7 @@ def get_curated_board_launchers() -> List[dict]:
     )
 
     # ZipRecruiter 1-click saved searches
-    zip_fde_q = '"Forward Deployed Engineer" OR "Partner Solutions Engineer" OR "Implementation Lead"'
+    zip_fde_q = '"Forward Deployed Engineer" OR "Integration Engineer" OR "Resident Solutions Architect" OR "Partner Solutions"'
     zip_qa_sre_q = '"QA Lead" OR "Quality Engineering Manager" OR "CloudOps" OR "Site Reliability"'
     zip_passion_q = (
         f'({_format_or_terms(dom_top_kws[:4])}) (Solutions OR Implementation OR QA OR Engineer)'
@@ -1390,8 +2215,8 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
     Search open-market live job boards in parallel, compute the candidate's ATS Fit Score &
     best Resume Track for each listing, and cache the results in `tracker/discovered_jobs.json`.
     By default (`include_curated_boards=False`), searches broad open-market sources only
-    (LinkedIn Live, Ladders Gmail Alerts, Himalayas, Working Nomads, Remotive, Jobicy, RemoteOK)
-    rather than confining results to specific company boards.
+    (LinkedIn Live, Direct-ATS Lead Radar, HN Who's Hiring, Ladders Gmail Alerts, Himalayas,
+    Working Nomads, Remotive, Jobicy, RemoteOK) rather than confining results to specific company boards.
     """
     norm_track = _normalize_track_id(track_filter)
     raw_jobs: List[dict] = []
@@ -1399,6 +2224,8 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         futures = [
             pool.submit(_fetch_linkedin_guest_jobs, custom_query, norm_track),
+            pool.submit(_fetch_wwr_direct_ats_leads, custom_query),
+            pool.submit(_fetch_hn_whoishiring_jobs, custom_query),
             pool.submit(_fetch_ladders_from_gmail, custom_query),
             pool.submit(_fetch_himalayas_jobs, custom_query),
             pool.submit(_fetch_workingnomads_jobs, custom_query),
@@ -1417,6 +2244,8 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
                 raw_jobs.extend(fut.result() or [])
             except Exception:
                 pass
+
+    raw_jobs = _upgrade_jobs_to_direct_ats(raw_jobs, max_probes=8)
 
     # Load existing tracked applications to mark already-tracked jobs
     tracker = load_tracker()

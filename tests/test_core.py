@@ -28,11 +28,16 @@ from gmail_sync import (  # noqa: E402
     match_email_to_existing_app,
 )
 from job_discovery import (  # noqa: E402
+    _candidate_ats_slugs,
     _fetch_himalayas_jobs,
+    _fetch_hn_whoishiring_jobs,
     _fetch_linkedin_guest_jobs,
     _fetch_workingnomads_jobs,
+    _fetch_wwr_direct_ats_leads,
     get_curated_board_launchers,
+    resolve_direct_ats_job,
 )
+import job_discovery  # noqa: E402
 from job_manager import analyze_fit  # noqa: E402
 from passion_scout import (  # noqa: E402
     _fetch_board_bamboohr,
@@ -725,6 +730,154 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "We wish you the best of luck with your job search."
         )
         self.assertEqual(classify_email(followup_subj, followup_sender, followup_body), "rejection")
+
+    def test_direct_ats_resolver_hn_harvester_and_xray_launchers(self) -> None:
+        slugs = _candidate_ats_slugs("Northstar Labs Inc.", "Learn more at https://northstar.example/careers")
+        self.assertIn("northstarlabs", slugs)
+        self.assertIn("northstar", slugs)
+        self.assertTrue(all(".." not in s and "/" not in s for s in slugs))
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_path = Path(td) / "ats_cache.json"
+            with mock.patch.object(job_discovery, "ATS_COMPANY_CACHE_PATH", cache_path):
+                gh_list_us = {
+                    "jobs": [
+                        {
+                            "id": 777,
+                            "title": "Forward Deployed Engineer",
+                            "location": {"name": "Remote - US"},
+                            "absolute_url": "https://job-boards.greenhouse.io/northstar/jobs/777",
+                            "updated_at": "2026-12-06T12:00:00Z",
+                        }
+                    ]
+                }
+                gh_detail_us = {
+                    "id": 777,
+                    "title": "Forward Deployed Engineer",
+                    "location": {"name": "Remote - US"},
+                    "offices": [{"name": "US"}],
+                    "absolute_url": "https://job-boards.greenhouse.io/northstar/jobs/777",
+                    "updated_at": "2026-12-06T12:00:00Z",
+                    "pay_input_ranges": [{"min_cents": 15000000, "max_cents": 19000000}],
+                    "content": "<p>Build integrations and AI workflows for enterprise customers.</p>",
+                }
+
+                def _fake_json_us(url: str, timeout: int = 5):
+                    if "boards/northstar/jobs/777" in url:
+                        return gh_detail_us
+                    if "boards/northstar/jobs" in url:
+                        return gh_list_us
+                    return None
+
+                with mock.patch("job_discovery._fetch_json", side_effect=_fake_json_us):
+                    resolved = resolve_direct_ats_job("Northstar", "Forward Deployed Engineer")
+                self.assertIsNotNone(resolved)
+                assert resolved is not None
+                self.assertEqual(resolved["url"], "https://job-boards.greenhouse.io/northstar/jobs/777")
+                self.assertEqual(resolved["salary_range"], "$150,000 - $190,000")
+                self.assertIn("enterprise customers", resolved["jd_text"])
+
+                # Verify fake-remote listing is rejected when real ATS location is Berlin, Germany
+                gh_list_de = {
+                    "jobs": [
+                        {
+                            "id": 888,
+                            "title": "QA Lead",
+                            "location": {"name": "Berlin, Germany"},
+                            "absolute_url": "https://job-boards.greenhouse.io/euroco/jobs/888",
+                        }
+                    ]
+                }
+
+                def _fake_json_de(url: str, timeout: int = 5):
+                    if "boards/euroco/jobs/888" in url:
+                        return gh_list_de["jobs"][0]
+                    if "boards/euroco/jobs" in url:
+                        return gh_list_de
+                    return None
+
+                with mock.patch("job_discovery._fetch_json", side_effect=_fake_json_de):
+                    rejected = resolve_direct_ats_job("Euro Co", "QA Lead")
+                self.assertEqual(rejected, {"rejected_location": True})
+
+                # Verify WWR RSS lead radar emits ONLY free direct ATS URLs (never weworkremotely.com)
+                rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>Northstar: Forward Deployed Engineer</title>
+    <link>https://weworkremotely.com/remote-jobs/northstar-fde</link>
+    <region>Anywhere in the World</region>
+    <description>Build customer AI integrations at Northstar.</description>
+    <pubDate>2026-12-06</pubDate>
+  </item>
+  <item>
+    <title>UnresolvedCo: Integration Engineer</title>
+    <link>https://weworkremotely.com/remote-jobs/unresolvedco-ie</link>
+    <region>Anywhere in the World</region>
+    <description>Work on APIs.</description>
+    <pubDate>2026-12-06</pubDate>
+  </item>
+</channel></rss>"""
+
+                class _RssResp:
+                    def read(self) -> bytes:
+                        return rss_xml.encode("utf-8")
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_a):
+                        return False
+
+                with (
+                    mock.patch("job_discovery.urllib.request.urlopen", return_value=_RssResp()),
+                    mock.patch("job_discovery._fetch_json", side_effect=_fake_json_us),
+                ):
+                    radar_jobs = _fetch_wwr_direct_ats_leads("")
+                self.assertEqual(len(radar_jobs), 1)
+                self.assertTrue(radar_jobs[0]["direct_ats_resolved"])
+                self.assertEqual(radar_jobs[0]["url"], "https://job-boards.greenhouse.io/northstar/jobs/777")
+                self.assertTrue(all("weworkremotely.com" not in (j.get("url") or "").lower() for j in radar_jobs))
+
+        # Verify HN Who's Hiring parser filters non-US and replies, prefers direct ATS URL
+        hn_stories = {"hits": [{"objectID": "99999", "title": "Ask HN: Who is hiring? (December 2026)"}]}
+        hn_comments = {
+            "hits": [
+                {
+                    "objectID": "101",
+                    "parent_id": 99999,
+                    "created_at": "2026-12-01T15:00:00Z",
+                    "comment_text": (
+                        "Boreal Cloud | Staff Solutions Engineer | REMOTE (US only) | $170k-$200k<p>"
+                        "Apply directly at https://jobs.ashbyhq.com/boreal/123"
+                    ),
+                },
+                {
+                    "objectID": "102",
+                    "parent_id": 101,
+                    "created_at": "2026-12-01T16:00:00Z",
+                    "comment_text": "Reply comment mentioning Solutions Engineer REMOTE",
+                },
+                {
+                    "objectID": "103",
+                    "parent_id": 99999,
+                    "created_at": "2026-12-01T17:00:00Z",
+                    "comment_text": "EuroTech | Staff SRE | REMOTE (Germany only) | 100k EUR",
+                },
+            ]
+        }
+        with mock.patch("job_discovery._fetch_json", side_effect=[hn_stories, hn_comments]):
+            hn_jobs = _fetch_hn_whoishiring_jobs("")
+        self.assertEqual(len(hn_jobs), 1)
+        self.assertEqual(hn_jobs[0]["company"], "Boreal Cloud")
+        self.assertEqual(hn_jobs[0]["job_url"], "https://jobs.ashbyhq.com/boreal/123")
+
+        # Verify Direct ATS X-Ray & Hiring.cafe launchers exist
+        launchers = get_curated_board_launchers()
+        xray_launchers = [item for item in launchers if item.get("category") == "xray"]
+        self.assertGreaterEqual(len(xray_launchers), 4)
+        self.assertTrue(any("greenhouse.io" in (x.get("url") or "") for x in xray_launchers))
+        self.assertTrue(any("hiring.cafe" in (x.get("url") or "") for x in xray_launchers))
 
 
 if __name__ == "__main__":

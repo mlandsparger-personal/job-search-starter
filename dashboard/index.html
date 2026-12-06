@@ -2783,7 +2783,7 @@
             </div>
           </h3>
           <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
-            Scans your <strong>Passion Watchlist</strong> (verified Greenhouse, Ashby, Lever, Workable, Rippling, SmartRecruiters, BambooHR, and Workday boards across your interests), <strong>LinkedIn Jobs</strong>, and deduplicated open remote boards (Himalayas, Working Nomads, Remotive, RemoteOK, Jobicy, and Ladders)—filtering out gambling/betting and scoring both <strong>Skill Fit</strong> &amp; <strong>Passion Fit</strong>.
+            Scans your <strong>Passion Watchlist</strong> (verified Greenhouse, Ashby, Lever, Workable, Rippling, SmartRecruiters, BambooHR, and Workday boards), <strong>Direct-ATS Lead Radar</strong> (resolving public feeds straight to free employer ATS pages), <strong>HN Who's Hiring</strong>, <strong>LinkedIn Jobs</strong>, and open remote boards—filtering out gambling/betting and scoring both <strong>Skill Fit</strong> &amp; <strong>Passion Fit</strong>.
           </div>
           <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
             <div style="flex:2;min-width:220px;">
@@ -5227,6 +5227,7 @@
       const raw = String(b?.category || "").trim().toLowerCase();
       if (raw) return raw;
       const brd = String(b?.board || "").toLowerCase();
+      if (brd.includes("x-ray") || brd.includes("xray") || brd.includes("hiring.cafe")) return "xray";
       if (brd.includes("linkedin")) return "linkedin";
       if (brd.includes("indeed")) return "indeed";
       if (brd.includes("ziprecruiter")) return "ziprecruiter";
@@ -5268,7 +5269,7 @@
       syncBoardLaunchersCollapseUi();
 
       const lfEl = document.getElementById("boardLauncherFilterChips");
-      const catCounts = { all: launchers.length, linkedin: 0, indeed: 0, ziprecruiter: 0, niche: 0 };
+      const catCounts = { all: launchers.length, xray: 0, linkedin: 0, indeed: 0, ziprecruiter: 0, niche: 0 };
       launchers.forEach(b => {
         const c = inferLauncherCategory(b);
         catCounts[c] = (catCounts[c] || 0) + 1;
@@ -5276,6 +5277,7 @@
       if (lfEl) {
         const cats = [
           { id: "all", label: "All" },
+          { id: "xray", label: "Direct ATS X-Ray" },
           { id: "linkedin", label: "LinkedIn" },
           { id: "indeed", label: "Indeed" },
           { id: "ziprecruiter", label: "ZipRecruiter" },
@@ -5355,6 +5357,9 @@
 
       const existingApps = (STATE.tracker && STATE.tracker.applications) || [];
       const domainNames = getDomainNameMap();
+      const watchlistKeys = new Set(
+        getWatchlistArray().map(w => `${String(w.ats || "").toLowerCase()}:${String(w.token || "").toLowerCase()}`)
+      );
       container.innerHTML = filtered.map((j) => {
         const priorityScore = Math.round(Number(j.priority_score ?? j.fit_score ?? 0));
         const skillFit = Math.round(Number(j.skill_fit ?? j.fit_score ?? 0));
@@ -5377,6 +5382,10 @@
         const matchedPills = (j.matched_keywords || []).slice(0, 10).map(k =>
           `<span class="badge good">${escapeHtml(k)}</span>`
         ).join(" ");
+        const resAts = j.resolved_ats && j.resolved_ats.ats && j.resolved_ats.token ? j.resolved_ats : null;
+        const canAddResolvedWatchlist = Boolean(
+          resAts && !watchlistKeys.has(`${String(resAts.ats).toLowerCase()}:${String(resAts.token).toLowerCase()}`)
+        );
 
         return `
           <div class="card-surface" style="display:flex;flex-direction:column;gap:9px;padding:14px 16px;">
@@ -5390,6 +5399,7 @@
                   <span class="badge ${passionClass}">Passion ${passionFit}%</span>
                   ${jTrackLbl ? `<span class="badge">${escapeHtml(jTrackLbl)}</span>` : ""}
                   <span class="badge">${escapeHtml(j.source || "Board")}</span>
+                  ${j.direct_ats_resolved ? `<span class="badge good">${uiIcon("check-circle", true)} Direct ATS</span>` : ""}
                   ${j.is_watchlist ? `<span class="badge good">${uiIcon("star", true)} Watchlist</span>` : ""}
                   ${j.below_floor_mission_fit ? `<span class="badge mid">${uiIcon("alert", true)} Mission Fit (&lt;$120K — Check Comp)</span>` : ""}
                 </div>
@@ -5401,6 +5411,10 @@
               </div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <a href="${escapeAttr(jUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill">${uiIcon("external", true)} Job Posting</a>
+                ${canAddResolvedWatchlist
+                  ? `<button class="chip" data-company="${escapeAttr(resAts.company || j.company || "")}" data-ats="${escapeAttr(resAts.ats)}" data-token="${escapeAttr(resAts.token)}" data-domain-id="${escapeAttr(j.domain_id || "general-tech")}" onclick="addResolvedAtsFromBtn(this)" title="Add ${escapeAttr(resAts.company || j.company || "")} (${escapeAttr(resAts.ats)}) to your Watchlist">${uiIcon("plus", true)} <span>Watchlist</span></button>`
+                  : ""
+                }
                 ${alreadyTracked
                   ? `<span class="badge good" style="padding:5px 10px;">${uiIcon("check", true)} In Pipeline</span>`
                   : `<button class="secondary" data-job-id="${escapeAttr(j.id)}" onclick="importDiscoveredJob(this.dataset.jobId)">${uiIcon("plus")} <span>Track &amp; Tailor</span></button>`
@@ -6160,6 +6174,25 @@
       if (compEl) compEl.value = "";
       if (tokenEl) tokenEl.value = "";
       await saveScoutProfile(`Added ${company} (${ats}) to Watchlist!`);
+    }
+
+    async function addResolvedAtsFromBtn(btn) {
+      const company = (btn?.dataset?.company || "").trim();
+      const ats = (btn?.dataset?.ats || "").trim().toLowerCase();
+      const token = (btn?.dataset?.token || "").trim();
+      const domain_id = (btn?.dataset?.domainId || "general-tech").trim() || "general-tech";
+      if (!company || !ats || !token) return;
+      const pp = syncScoutDomToDraft();
+      const watchlist = [...getWatchlistArray(pp)];
+      if (watchlist.some(w => String(w.ats || "").toLowerCase() === ats && String(w.token || "").toLowerCase() === token.toLowerCase())) {
+        notify(`${company} (${ats}) is already in your Watchlist.`);
+        return;
+      }
+      watchlist.push({ company, ats, token, domain_id, enabled: true });
+      setWatchlistArray(pp, watchlist);
+      SCOUT_PROFILE = pp;
+      await saveScoutProfile(`Added ${company} (${ats}:${token}) to Watchlist!`);
+      renderDiscoveredJobs();
     }
 
     async function toggleWatchlistBoard(idx, checked) {

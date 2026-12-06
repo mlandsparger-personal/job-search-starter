@@ -49,6 +49,7 @@ from job_discovery import (  # noqa: E402
     _clean_company_name,
     _extract_salary_amounts,
     _fetch_himalayas_jobs,
+    _fetch_hn_whoishiring_jobs,
     _fetch_jobicy_jobs,
     _fetch_json,
     _fetch_ladders_from_gmail,
@@ -56,11 +57,13 @@ from job_discovery import (  # noqa: E402
     _fetch_remoteok_jobs,
     _fetch_remotive_jobs,
     _fetch_workingnomads_jobs,
+    _fetch_wwr_direct_ats_leads,
     _is_remote_or_utah,
     _local_linkedin_location,
     _normalize_track_id,
     _stable_id_hash,
     _strip_html,
+    _upgrade_jobs_to_direct_ats,
     get_curated_board_launchers,
     load_cached_discovered_jobs,
 )
@@ -176,6 +179,9 @@ SCOUT_RELEVANCE_TERMS = list(
         + [
             "forward deployed",
             "forward-deployed",
+            "forward deployed product manager",
+            "resident solutions architect",
+            "integration engineer",
             "partner solutions",
             "implementation",
             "onboarding",
@@ -203,6 +209,9 @@ SCOUT_RELEVANCE_TERMS = list(
 PREFERRED_ARCHETYPE_FRAGMENTS = (
     "forward deployed",
     "forward-deployed",
+    "forward deployed product manager",
+    "resident solutions architect",
+    "integration engineer",
     "partner solutions",
     "implementation",
     "onboarding",
@@ -1721,7 +1730,8 @@ def agent_harvest_interest_web(
 ) -> Tuple[List[dict], dict]:
     """
     Agent 2: Concurrently search expanded LinkedIn Guest queries (unified polite session
-    to prevent 429 bursts), Himalayas, Working Nomads, Remotive, RemoteOK, Jobicy,
+    to prevent 429 bursts), Direct-ATS Lead Radar (WWR public RSS -> free employer ATS
+    links only), HN Who's Hiring, Himalayas, Working Nomads, Remotive, RemoteOK, Jobicy,
     and Ladders Gmail alerts, tagging results by matching passion domain.
     """
     norm_track = _normalize_track_id(track_filter)
@@ -1760,11 +1770,13 @@ def agent_harvest_interest_web(
                     )
 
     tasks: List[Tuple[str, object]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         tasks.append((
             "linkedin_expanded",
             pool.submit(_fetch_linkedin_guest_jobs, custom_query, norm_track, domain_li_queries),
         ))
+        tasks.append(("lead_radar_direct_ats", pool.submit(_fetch_wwr_direct_ats_leads, custom_query)))
+        tasks.append(("hn_whoishiring", pool.submit(_fetch_hn_whoishiring_jobs, custom_query)))
         tasks.append(("himalayas", pool.submit(_fetch_himalayas_jobs, custom_query)))
         tasks.append(("workingnomads", pool.submit(_fetch_workingnomads_jobs, custom_query)))
         tasks.append(("remotive", pool.submit(_fetch_remotive_jobs, custom_query)))
@@ -1781,6 +1793,8 @@ def agent_harvest_interest_web(
                 raw_web.extend(res)
             except Exception:
                 source_counts[label] = 0
+
+    raw_web = _upgrade_jobs_to_direct_ats(raw_web, max_probes=8)
 
     tagged: List[dict] = []
     for j in raw_web:
@@ -2097,18 +2111,35 @@ def agent_score_two_axis(
             "below_floor_mission_fit": below_floor_mission_fit,
             "scout_note": (job.get("scout_note") or "").strip(),
             "feedback_state": feedback_state,
+            "direct_ats_resolved": bool(job.get("direct_ats_resolved", False)),
+            "resolved_ats": job.get("resolved_ats") or None,
         }
 
         existing = best_by_comp_role.get(comp_role)
         if existing is None:
             best_by_comp_role[comp_role] = scored
         else:
-            new_rank = (scored["priority_score"], scored["is_watchlist"], bool(scored["salary_range"]), len(scored["jd_text"]))
-            old_rank = (existing["priority_score"], existing["is_watchlist"], bool(existing["salary_range"]), len(existing["jd_text"]))
+            new_rank = (
+                scored["priority_score"],
+                scored["is_watchlist"],
+                scored["direct_ats_resolved"],
+                bool(scored["salary_range"]),
+                len(scored["jd_text"]),
+            )
+            old_rank = (
+                existing["priority_score"],
+                existing["is_watchlist"],
+                bool(existing.get("direct_ats_resolved", False)),
+                bool(existing["salary_range"]),
+                len(existing["jd_text"]),
+            )
             if new_rank > old_rank:
-                # Preserve non-empty salary/jd_text if the winning item lacked them
+                # Preserve non-empty salary and direct ATS metadata if the winning item lacked them
                 if not scored["salary_range"] and existing["salary_range"]:
                     scored["salary_range"] = existing["salary_range"]
+                if not scored["resolved_ats"] and existing.get("resolved_ats"):
+                    scored["resolved_ats"] = existing["resolved_ats"]
+                    scored["direct_ats_resolved"] = bool(existing.get("direct_ats_resolved", True))
                 best_by_comp_role[comp_role] = scored
 
     scored_list = list(best_by_comp_role.values())
