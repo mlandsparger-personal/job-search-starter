@@ -49,11 +49,11 @@ from job_discovery import (  # noqa: E402
     _clean_company_name,
     _extract_salary_amounts,
     _fetch_browser_scout_jobs,
+    _fetch_gmail_job_alerts,
     _fetch_himalayas_jobs,
     _fetch_hn_whoishiring_jobs,
     _fetch_jobicy_jobs,
     _fetch_json,
-    _fetch_ladders_from_gmail,
     _fetch_linkedin_guest_jobs,
     _fetch_remoteok_jobs,
     _fetch_remotive_jobs,
@@ -1788,7 +1788,7 @@ def agent_harvest_interest_web(
             tasks.append(("remotive", pool.submit(_fetch_remotive_jobs, custom_query)))
             tasks.append(("remoteok", pool.submit(_fetch_remoteok_jobs, custom_query)))
             tasks.append(("jobicy", pool.submit(_fetch_jobicy_jobs, custom_query)))
-            tasks.append(("ladders", pool.submit(_fetch_ladders_from_gmail, custom_query)))
+            tasks.append(("gmail_alerts", pool.submit(_fetch_gmail_job_alerts, custom_query)))
         if include_browser_scout:
             fut_bs = pool.submit(_fetch_browser_scout_jobs, custom_query, None)
 

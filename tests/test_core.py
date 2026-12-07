@@ -28,16 +28,22 @@ from gmail_sync import (  # noqa: E402
     classify_email,
     extract_company_and_role,
     match_email_to_existing_app,
+    sync_gmail_inbox,
 )
 from job_discovery import (  # noqa: E402
     _candidate_ats_slugs,
     _extract_ladders_company_from_url,
     _fetch_browser_scout_jobs,
+    _fetch_gmail_job_alerts,
     _fetch_himalayas_jobs,
     _fetch_hn_whoishiring_jobs,
     _fetch_linkedin_guest_jobs,
     _fetch_workingnomads_jobs,
     _fetch_wwr_direct_ats_leads,
+    _parse_indeed_alert_email,
+    _parse_ladders_alert_email,
+    _parse_linkedin_alert_email,
+    _parse_ziprecruiter_alert_email,
     _probe_company_ats_jobs,
     get_curated_board_launchers,
     resolve_direct_ats_job,
@@ -1086,6 +1092,190 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertIn("https://jobs.smartrecruiters.com/pineconecloud/99", urls)
         self.assertIn("https://builtin.com/job/quality-engineering-lead/555", urls)
         self.assertEqual(len(bs_jobs), 3)
+
+    def test_unified_gmail_job_alerts_and_subdomain_guard(self) -> None:
+        # 1. Verify LinkedIn Alert email parser strips boilerplate and strips tracking tokens
+        li_msg = {
+            "from": "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>",
+            "subject": "You may be a fit for Northstar Cloud's Quality Engineering Lead role",
+            "date": "2026-12-07T15:38:24.000Z",
+            "body": (
+                "Hi Jordan,\n"
+                "Northstar Cloud is hiring for a QA Engineering Lead role. This is based on your alert.\n"
+                "QA Engineering Lead\n"
+                "Northstar Cloud\n"
+                "United States\n"
+                "Apply with resume & profile\n"
+                "View job: https://www.linkedin.com/comm/jobs/view/4498403276/?trackingId=abc&midToken=xyz\n"
+                "---------------------------------------------------------\n"
+                "Lead Site Reliability Engineer\n"
+                "BrightPeak Systems\n"
+                "United States\n"
+                "This company is actively hiring\n"
+                "View job: https://www.linkedin.com/comm/jobs/view/4464568728/?trackingId=def\n"
+            ),
+        }
+        li_leads = _parse_linkedin_alert_email(li_msg)
+        self.assertEqual(len(li_leads), 2)
+        self.assertEqual(li_leads[0]["role"], "QA Engineering Lead")
+        self.assertEqual(li_leads[0]["company"], "Northstar Cloud")
+        self.assertEqual(li_leads[0]["url"], "https://www.linkedin.com/jobs/view/4498403276/")
+        self.assertEqual(li_leads[1]["company"], "BrightPeak Systems")
+        self.assertEqual(li_leads[1]["url"], "https://www.linkedin.com/jobs/view/4464568728/")
+
+        # 2. Verify ZipRecruiter Alert parser handles '•' metadata & strips personal auth_token URLs
+        zip_msg = {
+            "from": '"Phil @ ZipRecruiter" <phil@ziprecruiter.com>',
+            "subject": 'Your "Solutions Engineer" application is complete',
+            "date": "2026-12-07T16:31:36.000Z",
+            "body": (
+                "Hi Jordan,\n"
+                "Your application is complete for Solutions Engineer at Example Co!\n\n"
+                "AI Product Engineer / Forward Deployed Engineer  <https://www.ziprecruiter.com/km/AAA?auth_token=SECRET_TOK>\n\n"
+                "Pinecrest Labs • San Francisco, CA • Remote\n\n"
+                "$140K - $180K/yr\n\n"
+                "1-Click Apply <https://www.ziprecruiter.com/km/BBB?auth_token=SECRET_TOK>\n"
+            ),
+        }
+        zip_leads = _parse_ziprecruiter_alert_email(zip_msg)
+        self.assertEqual(len(zip_leads), 1)
+        self.assertEqual(zip_leads[0]["company"], "Pinecrest Labs")
+        self.assertEqual(zip_leads[0]["location"], "Remote (San Francisco, CA)")
+        self.assertEqual(zip_leads[0]["salary_range"], "$140,000 - $180,000")
+        self.assertNotIn("SECRET_TOK", zip_leads[0]["url"])
+        self.assertEqual(_parse_ziprecruiter_alert_email({"from": "support@ziprecruiter.com", "subject": "Privacy Policy", "body": "Policy"}), [])
+
+        # 3. Verify Indeed Alert parser skips active confirmation & extracts viewjob digest cards
+        indeed_confirm = {
+            "from": "Indeed <donotreply@jobalert.indeed.com>",
+            "subject": "Your job alert for QA Lead jobs in Remote is now active",
+            "body": "Your job alert is active\nhttps://engage.indeed.com/f/a/123",
+        }
+        self.assertEqual(_parse_indeed_alert_email(indeed_confirm), [])
+
+        indeed_digest = {
+            "from": "Indeed <donotreply@jobalert.indeed.com>",
+            "subject": "2 new Forward Deployed Engineer jobs in Remote",
+            "date": "2026-12-07T16:00:00Z",
+            "body": (
+                "Forward Deployed Engineer\n"
+                "Apex Telemetry - Remote\n"
+                "$150,000 - $190,000 a year\n"
+                "https://www.indeed.com/viewjob?jk=abcd1234ef&from=ja\n"
+            ),
+        }
+        ind_leads = _parse_indeed_alert_email(indeed_digest)
+        self.assertEqual(len(ind_leads), 1)
+        self.assertEqual(ind_leads[0]["company"], "Apex Telemetry")
+        self.assertEqual(ind_leads[0]["url"], "https://www.indeed.com/viewjob?jk=abcd1234ef")
+
+        # 4. Verify Ladders parser skips password resets & flags job leads require_direct_ats=True
+        self.assertEqual(
+            _parse_ladders_alert_email({
+                "from": "Ladders <account@inform.theladders.com>",
+                "subject": "Your Password Issue - Solved Here",
+                "body": "Reset Ladders Password https://www.theladders.com/job/foo-bar_123",
+            }),
+            [],
+        )
+        lad_leads = _parse_ladders_alert_email({
+            "from": "Ladders <alerts@theladders.com>",
+            "subject": "Daily $100K+ Alert",
+            "date": "2026-12-07",
+            "body": "Sr. Site Reliability Engineer\n$160K - $190K\nhttps://www.theladders.com/job/sr-site-reliability-engineer-summit-robotics-virtual-travel_901?src=em",
+        })
+        self.assertEqual(len(lad_leads), 1)
+        self.assertEqual(lad_leads[0]["company"], "Summit Robotics")
+        self.assertTrue(lad_leads[0]["require_direct_ats"])
+
+        # 5. End-to-end _fetch_gmail_job_alerts uses GET bridge & upgrades leads to Direct ATS
+        with tempfile.TemporaryDirectory() as td:
+            fake_profile_dir = Path(td) / "master"
+            fake_profile_dir.mkdir(parents=True)
+            (fake_profile_dir / "profile.json").write_text(
+                '{"google_drive":{"apps_script_webhook_url":"https://script.google.com/macros/s/MOCK/exec"}}',
+                encoding="utf-8",
+            )
+
+            def _fake_get(params: dict, webhook_url: str = ""):
+                self.assertEqual(params.get("action"), "gmail_search")
+                return {"ok": True, "messages": [li_msg, zip_msg, indeed_confirm, indeed_digest, lad_leads and {
+                    "from": "Ladders <alerts@theladders.com>",
+                    "subject": "Daily $100K+ Alert",
+                    "date": "2026-12-07",
+                    "body": "Staff Site Reliability Engineer\n$170K - $200K\nhttps://www.theladders.com/job/staff-site-reliability-engineer-paywalled-corp-virtual-travel_902",
+                }]}
+
+            def _fake_resolve(company: str, role: str, hint: str = ""):
+                if "brightpeak" in company.lower():
+                    return {
+                        "ats": "greenhouse",
+                        "token": "brightpeak",
+                        "company": "BrightPeak Systems",
+                        "role": role,
+                        "location": "Remote - US",
+                        "url": "https://job-boards.greenhouse.io/brightpeak/jobs/42",
+                        "jd_text": "Remote Site Reliability role.",
+                        "salary_range": "$165,000 - $195,000",
+                        "posted_at": "2026-12-07",
+                    }
+                if "apex" in company.lower():
+                    return {
+                        "ats": "ashby",
+                        "token": "apextelemetry",
+                        "company": "Apex Telemetry",
+                        "role": role,
+                        "location": "Remote (US)",
+                        "url": "https://jobs.ashbyhq.com/apextelemetry/999",
+                        "jd_text": "Remote FDE role.",
+                        "salary_range": "$150,000 - $190,000",
+                        "posted_at": "2026-12-07",
+                    }
+                return None
+
+            env_clean = {k: v for k, v in os.environ.items() if k != "JOBSEARCH_DISABLE_GMAIL_ALERTS"}
+            with (
+                mock.patch.dict(os.environ, env_clean, clear=True),
+                mock.patch.object(job_discovery, "ROOT_DIR", Path(td)),
+                mock.patch("job_discovery.call_webhook_get", side_effect=_fake_get),
+                mock.patch("job_discovery._fetch_linkedin_job_detail", return_value="Remote US engineering position. $155,000."),
+                mock.patch("job_discovery.resolve_direct_ats_job", side_effect=_fake_resolve),
+            ):
+                alert_jobs = _fetch_gmail_job_alerts("", days=14)
+
+            alert_urls = [j["url"] for j in alert_jobs]
+            self.assertIn("https://job-boards.greenhouse.io/brightpeak/jobs/42", alert_urls)
+            self.assertIn("https://jobs.ashbyhq.com/apextelemetry/999", alert_urls)
+            self.assertIn("https://www.linkedin.com/jobs/view/4498403276/", alert_urls)
+            self.assertFalse(any("theladders.com" in u for u in alert_urls))
+            self.assertFalse(any("SECRET_TOK" in u for u in alert_urls))
+
+        # 6. Verify gmail_sync skips subdomain job alert senders like @jobalert.indeed.com
+        fake_tracker = {"applications": []}
+        indeed_trap = {
+            "id": "m-ind-trap",
+            "from": "Indeed <donotreply@jobalert.indeed.com>",
+            "subject": "Your application to Apex Telemetry",
+            "body": "Thank you for applying to Forward Deployed Engineer at Apex Telemetry",
+            "date": "2026-12-07T16:00:00Z",
+        }
+        ladders_trap = {
+            "id": "m-lad-trap",
+            "from": "Ladders <account@inform.theladders.com>",
+            "subject": "Reset",
+            "body": "Thank you for applying",
+            "date": "2026-12-07T16:05:00Z",
+        }
+        with (
+            mock.patch("gmail_sync.load_tracker", return_value=fake_tracker),
+            mock.patch("gmail_sync.save_tracker"),
+            mock.patch("gmail_sync.load_sync_state", return_value={"processed_message_ids": []}),
+            mock.patch("gmail_sync.save_sync_state"),
+            mock.patch("gmail_sync.call_webhook_get", return_value={"ok": True, "messages": [indeed_trap, ladders_trap]}),
+        ):
+            sync_res = sync_gmail_inbox(days=7, auto_discover=True)
+        self.assertEqual(sync_res.get("new_apps_discovered", 0), 0)
+        self.assertEqual(sync_res.get("matched_existing", 0), 0)
 
 
 if __name__ == "__main__":

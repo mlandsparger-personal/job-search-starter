@@ -40,6 +40,7 @@ import zlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from gdrive_sync import call_webhook_get
 from job_manager import (
     TRACKS_DIR,
     TRACK_LABELS,
@@ -1056,76 +1057,596 @@ def _fetch_workingnomads_jobs(custom_query: str = "") -> List[dict]:
     return results
 
 
-def _fetch_ladders_from_gmail(custom_query: str = "") -> List[dict]:
-    """
-    Note: www.theladders.com sits behind a Cloudflare interactive challenge (HTTP 403)
-    for direct server-side HTTP clients. However, Ladders sends daily/weekly job alert
-    emails (`@theladders.com`) to Gmail. This function scans Gmail via the Apps Script
-    bridge for Ladders job alert emails and extracts any matching job listings!
-    """
+# ---------------------------------------------------------------------------
+# Unified Multi-Board Gmail Job-Alert Harvester + Direct-ATS Auto-Resolver
+# ---------------------------------------------------------------------------
+
+_LINKEDIN_ALERT_BOILERPLATE = frozenset({
+    "apply with resume & profile",
+    "fast growing",
+    "this company is actively hiring",
+    "actively recruiting",
+    "connections work here",
+    "easy apply",
+    "be an early applicant",
+    "promoted",
+    "new",
+    "your profile matches this job",
+    "top choice",
+})
+
+_GMAIL_ALERT_SEARCH_QUERY = (
+    "(from:jobalerts-noreply@linkedin.com OR from:jobs-listings@linkedin.com "
+    "OR from:jobalert.indeed.com OR from:alert@indeed.com "
+    "OR from:alerts@ziprecruiter.com OR from:alert@ziprecruiter.com OR from:phil@ziprecruiter.com "
+    "OR from:theladders.com) newer_than:{days}d"
+)
+
+
+def _gmail_search_via_bridge(query: str, max_threads: int = 30) -> List[dict]:
+    """Search Gmail safely via GoogleDriveBridge.gs (`GET ?action=gmail_search`)."""
     profile_path = ROOT_DIR / "master" / "profile.json"
     profile = json.loads(profile_path.read_text(encoding="utf-8")) if profile_path.exists() else {}
     webhook = ((profile.get("google_drive") or {}).get("apps_script_webhook_url") or "").strip()
     if not webhook:
         return []
+    try:
+        data = call_webhook_get(
+            {"action": "gmail_search", "query": query, "maxThreads": str(max_threads)},
+            webhook_url=webhook,
+        )
+    except Exception:
+        return []
+    if not isinstance(data, dict) or data.get("ok") is False:
+        return []
+    messages = data.get("messages")
+    if not isinstance(messages, list):
+        return []
+    return [m for m in messages if isinstance(m, dict)]
 
+
+def _normalize_gmail_salary(text: str) -> str:
+    if not text:
+        return ""
+    m_range = re.search(r"\$\s*(\d{2,3})\s*[kK]\s*[-–—]\s*\$\s*(\d{2,3})\s*[kK]", text)
+    if m_range:
+        lo, hi = int(m_range.group(1)) * 1000, int(m_range.group(2)) * 1000
+        if 30000 <= lo <= hi <= 999000:
+            return f"${lo:,} - ${hi:,}"
+    m_full = re.search(r"\$\s*(\d{2,3},\d{3})\s*[-–—]\s*\$\s*(\d{2,3},\d{3})", text)
+    if m_full:
+        return f"${m_full.group(1)} - ${m_full.group(2)}"
+    m_single_k = re.search(r"\$\s*(\d{2,3})\s*[kK]\+?", text)
+    if m_single_k:
+        val = int(m_single_k.group(1)) * 1000
+        if 30000 <= val <= 999000:
+            return f"${val:,}+" if "+" in m_single_k.group(0) else f"${val:,}"
+    return _extract_salary_safe(text)
+
+
+def _parse_linkedin_alert_email(msg: dict) -> List[dict]:
+    """Parse individual job cards from LinkedIn Job Alert (`jobalerts-noreply@linkedin.com`) emails."""
+    body = str(msg.get("body") or msg.get("snippet") or "").replace("\r", "")
+    subj = str(msg.get("subject") or "").strip()
+    date_str = str(msg.get("date") or "")[:10]
+    if not body:
+        return []
+
+    matches = list(
+        re.finditer(
+            r"(?:view\s+job:\s*)?(https?://(?:www\.)?linkedin\.com/(?:comm/)?jobs/view/(\d+)[^\s<>]*)",
+            body,
+            flags=re.IGNORECASE,
+        )
+    )
+    leads: List[dict] = []
+    seen_ids = set()
+    prev_end = 0
+    for m in matches:
+        job_id = m.group(2)
+        chunk = body[prev_end:m.start()]
+        prev_end = m.end()
+        if job_id in seen_ids:
+            continue
+        seen_ids.add(job_id)
+
+        raw_lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+        clean_lines: List[str] = []
+        salary_raw = ""
+        for ln in raw_lines:
+            low = ln.lower()
+            if set(ln) <= {"-", "_", "=", "*"}:
+                continue
+            if low.startswith("http") or "linkedin.com/" in low:
+                continue
+            if re.match(r"^hi\s+[a-z0-9 ,.!]+$", low) and len(ln) <= 40:
+                continue
+            if "is hiring for a " in low or "this is based on your alert" in low or "jobs matching your alert" in low:
+                continue
+            if low in _LINKEDIN_ALERT_BOILERPLATE or re.match(r"^\d+\s+(?:school\s+alumni|connections?)", low):
+                continue
+            if "$" in ln and any(k in low for k in ("k", ",000", "/yr", "year")):
+                salary_raw = _normalize_gmail_salary(ln)
+                continue
+            clean_lines.append(ln)
+
+        if len(clean_lines) >= 3:
+            role, company, loc = clean_lines[-3], clean_lines[-2], clean_lines[-1]
+        elif len(clean_lines) == 2:
+            role, company, loc = clean_lines[0], clean_lines[1], "United States"
+        else:
+            continue
+
+        company = _clean_company_name(company)
+        if not role or not company:
+            continue
+
+        is_rem_hint = "remote" in f"{loc} {role}".lower()
+        leads.append(
+            {
+                "board": "linkedin_alert",
+                "board_label": "LinkedIn Alert",
+                "require_direct_ats": False,
+                "linkedin_job_id": job_id,
+                "company": company,
+                "role": role,
+                "location": loc,
+                "is_remote_hint": is_rem_hint,
+                "salary_range": salary_raw,
+                "posted_at": date_str,
+                "snippet": f"{role} at {company} ({loc}) — LinkedIn Job Alert ({subj})",
+                "url": f"https://www.linkedin.com/jobs/view/{job_id}/",
+            }
+        )
+    return leads
+
+
+def _parse_indeed_alert_email(msg: dict) -> List[dict]:
+    """Parse individual job cards from Indeed job alert emails (skipping confirmation digests)."""
+    sender_low = str(msg.get("from") or "").lower()
+    subj = str(msg.get("subject") or "").strip()
+    subj_low = subj.lower()
+    body = str(msg.get("body") or msg.get("snippet") or "").replace("\r", "")
+    body_low = body.lower()
+    date_str = str(msg.get("date") or "")[:10]
+
+    if not body or not any(tok in sender_low for tok in ("jobalert", "alert@indeed.com", "@indeed.com")):
+        return []
+    if (
+        "is now active" in subj_low
+        or "your job alert is active" in body_low
+        or "sign in to indeed" in subj_low
+        or "passkey" in subj_low
+    ):
+        return []
+
+    url_re = re.compile(r"https?://(?:www\.|engage\.)?indeed\.com/[^\s\"'<>)]+", flags=re.IGNORECASE)
+    leads: List[dict] = []
+    seen_pairs = set()
+    lines = [ln.strip() for ln in body.splitlines()]
+    last_url_idx = -1
+
+    for idx, ln in enumerate(lines):
+        m_url = url_re.search(ln)
+        if not m_url:
+            continue
+        raw_u = m_url.group(0).rstrip(".,;)")
+        ctx_start = max(last_url_idx + 1, idx - 6)
+        last_url_idx = idx
+        ctx_before = [x for x in lines[ctx_start:idx] if x and not url_re.search(x) and not set(x) <= {"-", "_"}]
+        if not ctx_before:
+            # Check inline format `Title - Company - Location <url>`
+            inline_text = re.sub(url_re, "", ln).strip(" <>|-")
+            if inline_text:
+                ctx_before = [inline_text]
+            else:
+                continue
+
+        joined_ctx = " ".join(ctx_before).lower()
+        if any(skip in joined_ctx for skip in ("unsubscribe", "manage", "edit alert", "browse new jobs", "privacy", "terms", "received this email")):
+            continue
+
+        inline_title = re.sub(url_re, "", ln).strip(" <>")
+        if inline_title and inline_title not in ctx_before:
+            ctx_before.append(inline_title)
+
+        salary = ""
+        cleaned_ctx: List[str] = []
+        for item in ctx_before:
+            if "$" in item and any(k in item.lower() for k in ("a year", "/yr", "k", ",000")):
+                if not salary:
+                    salary = _normalize_gmail_salary(item)
+                continue
+            cleaned_ctx.append(item)
+
+        if not cleaned_ctx:
+            continue
+        role = cleaned_ctx[0]
+        company = ""
+        loc = "Remote"
+        if len(cleaned_ctx) >= 2:
+            line2 = cleaned_ctx[1]
+            if " - " in line2:
+                parts = [p.strip() for p in line2.split(" - ") if p.strip()]
+                company = parts[0]
+                if len(parts) > 1:
+                    loc = parts[-1]
+            else:
+                company = line2
+                if len(cleaned_ctx) >= 3:
+                    loc = cleaned_ctx[2]
+        elif " - " in role:
+            parts = [p.strip() for p in role.split(" - ") if p.strip()]
+            if len(parts) >= 2:
+                role, company = parts[0], parts[1]
+                if len(parts) >= 3:
+                    loc = parts[2]
+
+        company = _clean_company_name(company)
+        if not role or not company:
+            continue
+        key = (company.lower(), role.lower())
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+
+        jk_m = re.search(r"[?&](?:jk|vjk)=([A-Za-z0-9_-]{6,})", raw_u)
+        if jk_m:
+            clean_url = f"https://www.indeed.com/viewjob?jk={jk_m.group(1)}"
+        else:
+            q_enc = urllib.parse.urlencode({"q": f"{role} {company}", "l": "Remote"})
+            clean_url = f"https://www.indeed.com/jobs?{q_enc}"
+
+        leads.append(
+            {
+                "board": "indeed_alert",
+                "board_label": "Indeed Alert",
+                "require_direct_ats": False,
+                "company": company,
+                "role": role,
+                "location": loc,
+                "is_remote_hint": "remote" in f"{loc} {role} {subj}".lower(),
+                "salary_range": salary,
+                "posted_at": date_str,
+                "snippet": " · ".join(cleaned_ctx[:4])[:600],
+                "url": clean_url,
+            }
+        )
+    return leads
+
+
+def _parse_ziprecruiter_alert_email(msg: dict) -> List[dict]:
+    """Parse individual job cards from ZipRecruiter daily alert emails."""
+    sender_low = str(msg.get("from") or "").lower()
+    subj = str(msg.get("subject") or "").strip()
+    body = str(msg.get("body") or msg.get("snippet") or "").replace("\r", "")
+    if not body or "support@ziprecruiter.com" in sender_low or "privacy policy" in subj.lower():
+        return []
+    date_str = str(msg.get("date") or "")[:10]
+
+    lines = [ln.strip() for ln in body.splitlines()]
+    leads: List[dict] = []
+    seen_pairs = set()
+    link_re = re.compile(r"^(.+?)\s+<(https?://(?:www\.)?ziprecruiter\.com/[^\s<>]+)>\s*$")
+
+    for i, ln in enumerate(lines):
+        m = link_re.match(ln)
+        if not m:
+            continue
+        title = m.group(1).strip()
+        if not title or title.lower() in ("1-click apply", "apply", "view all jobs", "unsubscribe", "manage notifications"):
+            continue
+
+        company = ""
+        loc = "Remote"
+        salary = ""
+        for j in range(i + 1, min(len(lines), i + 7)):
+            nxt = lines[j]
+            if not nxt:
+                continue
+            if link_re.match(nxt) or nxt.lower().startswith("1-click apply"):
+                break
+            if "•" in nxt or "·" in nxt:
+                parts = [p.strip() for p in re.split(r"[•·]", nxt) if p.strip()]
+                if parts:
+                    company = _clean_company_name(parts[0])
+                    if len(parts) > 1:
+                        geo_parts = parts[1:]
+                        if any("remote" in p.lower() for p in geo_parts):
+                            non_rem = [p for p in geo_parts if "remote" not in p.lower()]
+                            loc = f"Remote ({', '.join(non_rem)})" if non_rem else "Remote (United States)"
+                        else:
+                            loc = ", ".join(geo_parts)
+                continue
+            if "$" in nxt and not salary:
+                salary = _normalize_gmail_salary(nxt)
+
+        if not company:
+            continue
+        key = (company.lower(), title.lower())
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+
+        q_enc = urllib.parse.urlencode({"search": f"{title} {company}", "location": "Remote"})
+        safe_url = f"https://www.ziprecruiter.com/jobs-search?{q_enc}"
+        leads.append(
+            {
+                "board": "ziprecruiter_alert",
+                "board_label": "ZipRecruiter Alert",
+                "require_direct_ats": False,
+                "company": company,
+                "role": title,
+                "location": loc,
+                "is_remote_hint": "remote" in loc.lower() or "remote" in title.lower(),
+                "salary_range": salary,
+                "posted_at": date_str,
+                "snippet": f"{title} at {company} ({loc}) — ZipRecruiter Job Alert",
+                "url": safe_url,
+            }
+        )
+    return leads
+
+
+def _parse_ladders_alert_email(msg: dict) -> List[dict]:
+    """Parse job cards from Ladders alert emails (enforcing Direct-ATS resolution only)."""
+    sender_low = str(msg.get("from") or "").lower()
+    subj = str(msg.get("subject") or "").strip()
+    subj_low = subj.lower()
+    body = str(msg.get("body") or msg.get("snippet") or "").replace("\r", "")
+    body_low = body.lower()
+    if (
+        not body
+        or "account@inform.theladders.com" in sender_low
+        or "password" in subj_low
+        or "reset ladders password" in body_low
+    ):
+        return []
+    date_str = str(msg.get("date") or "")[:10]
+
+    url_re = re.compile(r"https?://(?:www\.)?theladders\.com/(?:job|job-listing)/[^\s\"'<>)]+", flags=re.IGNORECASE)
+    leads: List[dict] = []
+    seen_urls = set()
+    for m in url_re.finditer(body):
+        clean_u = m.group(0).split("?")[0].rstrip(".,;)")
+        if clean_u in seen_urls:
+            continue
+        seen_urls.add(clean_u)
+
+        ctx_before = body[max(0, m.start() - 280) : m.start()]
+        ctx_lines = [
+            ln.strip()
+            for ln in ctx_before.splitlines()
+            if ln.strip() and "http" not in ln.lower() and not re.match(r"^\$?\s*\d{2,3}\s*[kK]", ln.strip())
+        ]
+        role = ctx_lines[-1] if ctx_lines else subj
+        company = _extract_ladders_company_from_url(clean_u, role)
+        if not company and len(ctx_lines) >= 2:
+            company = ctx_lines[-2]
+        company = _clean_company_name(company)
+        if not role or not company:
+            continue
+
+        salary = _normalize_gmail_salary(ctx_before) or "$100,000+"
+        leads.append(
+            {
+                "board": "ladders_alert",
+                "board_label": "Ladders Alert",
+                "require_direct_ats": True,
+                "company": company,
+                "role": role,
+                "location": "Remote (United States)",
+                "is_remote_hint": True,
+                "salary_range": salary,
+                "posted_at": date_str,
+                "snippet": ctx_before[-400:].strip() or subj,
+                "url": clean_u,
+            }
+        )
+    return leads
+
+
+def _build_resolved_gmail_card(ld: dict, resolved: dict, id_prefix: str = "ga") -> Optional[dict]:
+    """Build a scored card dict for a Gmail alert resolved to a free direct ATS posting."""
+    direct_url = str(resolved.get("url") or "").strip()
+    if not direct_url or any(bad in direct_url.lower() for bad in _BLOCKED_AGGREGATOR_URL_MARKERS):
+        return None
+    jd_final = str(resolved.get("jd_text") or ld.get("jd_text") or ld.get("snippet") or "")[:6000]
+    sal_final = str(resolved.get("salary_range") or ld.get("salary_range") or "").strip()
+    if not _meets_min_salary(sal_final, jd_final, min_salary=120000):
+        return None
+    posted = str(resolved.get("posted_at") or ld.get("posted_at") or "")[:10]
+    board = str(ld.get("board") or "gmail_alert")
+    board_label = str(ld.get("board_label") or "Gmail Alert")
+    return {
+        "id": f"{id_prefix}-{board}-{resolved['ats']}-{_stable_id_hash(direct_url)}",
+        "source": f"{board_label} -> Direct ATS ({resolved['ats'].title()})",
+        "company": resolved["company"],
+        "role": resolved["role"],
+        "location": resolved["location"],
+        "job_url": direct_url,
+        "url": direct_url,
+        "posted_at": posted,
+        "updated_at": posted,
+        "salary_range": sal_final,
+        "jd_text": jd_final,
+        "jd_snippet": jd_final[:650],
+        "direct_ats_resolved": True,
+        "resolved_ats": {
+            "ats": resolved["ats"],
+            "token": resolved["token"],
+            "company": resolved["company"],
+        },
+    }
+
+
+def _fetch_gmail_job_alerts(custom_query: str = "", days: int = 14) -> List[dict]:
+    """
+    Scan Gmail via the Apps Script GET bridge for job alert digests across
+    LinkedIn, Indeed, ZipRecruiter, and TheLadders, enrich/verify eligibility,
+    and resolve leads straight to free Direct Employer ATS pages whenever possible.
+    """
+    if os.environ.get("JOBSEARCH_DISABLE_GMAIL_ALERTS") == "1":
+        return []
+
+    messages = _gmail_search_via_bridge(_GMAIL_ALERT_SEARCH_QUERY.format(days=days), max_threads=30)
+    if not messages:
+        return []
+
+    raw_leads: List[dict] = []
+    for msg in messages:
+        sender_low = str(msg.get("from") or "").lower()
+        if "linkedin.com" in sender_low:
+            raw_leads.extend(_parse_linkedin_alert_email(msg))
+        elif "indeed.com" in sender_low:
+            raw_leads.extend(_parse_indeed_alert_email(msg))
+        elif "ziprecruiter.com" in sender_low:
+            raw_leads.extend(_parse_ziprecruiter_alert_email(msg))
+        elif "theladders.com" in sender_low or "ladders.com" in sender_low:
+            raw_leads.extend(_parse_ladders_alert_email(msg))
+
+    filtered_leads: List[dict] = []
+    seen_comp_role = set()
+    for lead in raw_leads:
+        comp = _clean_company_name(lead.get("company") or "")
+        role = str(lead.get("role") or "").strip()
+        if not comp or not role:
+            continue
+        if not _matches_role_relevance(role, lead.get("snippet") or "", custom_query, comp):
+            continue
+        sal = str(lead.get("salary_range") or "")
+        if sal and not _meets_min_salary(sal, "", min_salary=120000):
+            continue
+
+        loc = str(lead.get("location") or "United States")
+        is_us_generic = loc.strip().lower() in ("united states", "usa", "us")
+        if not (lead.get("board") == "linkedin_alert" and is_us_generic):
+            ok_loc, norm_loc = _is_remote_or_utah(
+                loc,
+                role,
+                lead.get("snippet") or "",
+                is_remote_flag=bool(lead.get("is_remote_hint")),
+            )
+            if not ok_loc:
+                continue
+            lead["location"] = norm_loc or loc
+
+        dk = (slugify(comp), slugify(role))
+        if dk in seen_comp_role:
+            continue
+        seen_comp_role.add(dk)
+        lead["company"] = comp
+        filtered_leads.append(lead)
+
+    if not filtered_leads:
+        return []
+
+    # Concurrently fetch full public JD for top LinkedIn alert cards lacking full JD
+    li_indices = [i for i, ld in enumerate(filtered_leads) if ld.get("linkedin_job_id")][:10]
+    if li_indices:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+            futs = {
+                pool.submit(_fetch_linkedin_job_detail, filtered_leads[i]["linkedin_job_id"]): i
+                for i in li_indices
+            }
+            for fut in concurrent.futures.as_completed(futs):
+                idx = futs[fut]
+                try:
+                    full_jd = fut.result() or ""
+                except Exception:
+                    full_jd = ""
+                if full_jd:
+                    filtered_leads[idx]["jd_text"] = full_jd
+
+    # Concurrently upgrade Gmail alert leads straight to Free Direct Employer ATS URLs
+    probe_targets = filtered_leads[:20]
+    resolved_map: Dict[int, Optional[dict]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        def _resolve_idx(pair: Tuple[int, dict]) -> Tuple[int, Optional[dict]]:
+            idx, ld = pair
+            hint = str(ld.get("jd_text") or ld.get("snippet") or "")
+            return idx, resolve_direct_ats_job(ld["company"], ld["role"], hint)
+
+        for idx, res in pool.map(_resolve_idx, enumerate(probe_targets)):
+            resolved_map[idx] = res
+
+    results: List[dict] = []
+    for idx, ld in enumerate(filtered_leads):
+        resolved = resolved_map.get(idx) if idx < len(probe_targets) else None
+        if resolved and resolved.get("rejected_location"):
+            continue
+
+        if resolved:
+            card = _build_resolved_gmail_card(ld, resolved, id_prefix="ga")
+            if card:
+                results.append(card)
+            continue
+
+        if ld.get("require_direct_ats"):
+            continue
+
+        jd_final = str(ld.get("jd_text") or ld.get("snippet") or "")[:6000]
+        sal_final = str(ld.get("salary_range") or "").strip() or _extract_salary_safe(jd_final)
+        ok_loc, norm_loc = _is_remote_or_utah(
+            ld.get("location") or "",
+            ld.get("role") or "",
+            jd_final,
+            is_remote_flag=bool(ld.get("is_remote_hint")),
+        )
+        if not ok_loc:
+            continue
+        if not _meets_min_salary(sal_final, jd_final, min_salary=120000):
+            continue
+
+        clean_u = str(ld.get("url") or "").strip()
+        if not clean_u.startswith("https://") or any(bad in clean_u.lower() for bad in _BLOCKED_AGGREGATOR_URL_MARKERS):
+            continue
+
+        board = str(ld.get("board") or "gmail_alert")
+        board_label = str(ld.get("board_label") or "Gmail Alert")
+        posted = str(ld.get("posted_at") or "")[:10]
+        ld_comp = ld["company"]
+        ld_role = ld["role"]
+        results.append(
+            {
+                "id": f"ga-{board}-{_stable_id_hash(f'{ld_comp}:{ld_role}:{clean_u}')}",
+                "source": f"{board_label.replace(' Alert', '')} (Gmail Alert)",
+                "company": ld_comp,
+                "role": ld_role,
+                "location": norm_loc or ld.get("location") or "Remote",
+                "job_url": clean_u,
+                "url": clean_u,
+                "posted_at": posted,
+                "updated_at": posted,
+                "salary_range": sal_final,
+                "jd_text": jd_final,
+                "jd_snippet": jd_final[:650],
+                "direct_ats_resolved": False,
+            }
+        )
+
+    return results
+
+
+def _fetch_ladders_from_gmail(custom_query: str = "") -> List[dict]:
+    """Scan Gmail via the Apps Script GET bridge for Ladders alert emails (Direct-ATS only)."""
     q = 'from:theladders.com OR "theladders.com/job-listing" newer_than:30d'
     if custom_query:
         q += f' "{custom_query}"'
-
-    payload = json.dumps({"action": "gmail_search", "query": q, "max_results": 15}).encode("utf-8")
-    req = urllib.request.Request(
-        webhook,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except Exception:
+    messages = _gmail_search_via_bridge(q, max_threads=15)
+    if not messages:
         return []
 
-    messages = data.get("messages") if isinstance(data, dict) else []
-    if not isinstance(messages, list):
-        return []
-
-    results = []
-    seen_urls = set()
+    results: List[dict] = []
     for msg in messages:
-        body = (msg.get("body") or msg.get("snippet") or "").strip()
-        subj = (msg.get("subject") or "").strip()
-        date_str = (msg.get("date") or "")[:10]
-        # Extract any theladders.com/job-listing URLs
-        urls = re.findall(r"https?://(?:www\.)?theladders\.com/job-listing/[^\s\"'<>]+", body)
-        if not urls and "ladders" in (msg.get("from") or "").lower():
-            urls = ["https://www.theladders.com/jobs/searchresults-jobs"]
-
-        for u in urls[:5]:
-            clean_u = u.split("?")[0]
-            if clean_u in seen_urls:
+        for ld in _parse_ladders_alert_email(msg):
+            if not _matches_role_relevance(ld["role"], ld.get("snippet") or "", custom_query, ld["company"]):
                 continue
-            seen_urls.add(clean_u)
-            title = subj or "Ladders $100K+ Job Alert Match"
-            company = "Ladders ($100K+ Alert)"
-            if not _matches_role_relevance(title, body, custom_query, company):
-                continue
-            results.append(
-                {
-                    "id": f"ladders-gmail-{len(results)+1}-{_stable_id_hash(clean_u)}",
-                    "source": "Ladders (via Gmail Alert)",
-                    "company": company,
-                    "role": title,
-                    "location": "Remote / US",
-                    "job_url": clean_u,
-                    "url": clean_u,
-                    "posted_at": date_str,
-                    "updated_at": date_str,
-                    "salary_range": "$100K+",
-                    "jd_text": body[:6000],
-                    "jd_snippet": body[:650],
-                }
-            )
+            resolved = resolve_direct_ats_job(ld["company"], ld["role"], ld.get("snippet") or "")
+            if resolved and not resolved.get("rejected_location"):
+                card = _build_resolved_gmail_card(ld, resolved, id_prefix="ladders-gmail")
+                if card:
+                    results.append(card)
     return results
 
 
@@ -2698,7 +3219,7 @@ def search_job_boards(custom_query: str = "", track_filter: str = "", include_cu
             pool.submit(_fetch_linkedin_guest_jobs, custom_query, norm_track),
             pool.submit(_fetch_wwr_direct_ats_leads, custom_query),
             pool.submit(_fetch_hn_whoishiring_jobs, custom_query),
-            pool.submit(_fetch_ladders_from_gmail, custom_query),
+            pool.submit(_fetch_gmail_job_alerts, custom_query),
             pool.submit(_fetch_himalayas_jobs, custom_query),
             pool.submit(_fetch_workingnomads_jobs, custom_query),
             pool.submit(_fetch_remotive_jobs, custom_query),

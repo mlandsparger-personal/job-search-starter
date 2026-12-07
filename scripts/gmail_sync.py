@@ -1119,8 +1119,23 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
         ):
             continue
 
-        # Skip job-board aggregator digests (e.g., Jobright, Indeed, ZipRecruiter) that quote past employers
-        if any(dom in sender_low for dom in ("@jobright.com", "@jobright.ai", "@ziprecruiter.com", "@indeed.com", "@glassdoor.com", "@dice.com", "@theladders.com")):
+        # Skip job-board aggregator digests (e.g., Jobright, Indeed, ZipRecruiter, Ladders) that quote past employers
+        if any(
+            dom in sender_low
+            for dom in (
+                "@jobright.com",
+                "@jobright.ai",
+                "@ziprecruiter.com",
+                ".ziprecruiter.com",
+                "@indeed.com",
+                ".indeed.com",
+                "@glassdoor.com",
+                ".glassdoor.com",
+                "@dice.com",
+                "@theladders.com",
+                ".theladders.com",
+            )
+        ):
             continue
 
         # Skip marketing/newsletter/event blasts unless clearly about a job application or interview

@@ -145,6 +145,7 @@ def main() -> int:
     env["PORT"] = str(args.port)
     env["JOBSEARCH_NO_BG"] = "1"
     env.setdefault("JOBSEARCH_DISABLE_BROWSER_SCOUT", "1")
+    env.setdefault("JOBSEARCH_DISABLE_GMAIL_ALERTS", "1")
     env["PYTHONUNBUFFERED"] = "1"
 
     child = subprocess.Popen(
