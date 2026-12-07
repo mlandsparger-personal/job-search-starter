@@ -87,6 +87,7 @@ from job_discovery import (  # noqa: E402
 )
 from passion_scout import (  # noqa: E402
     agent_expand_watchlist,
+    delete_feedback_rule,
     load_passion_profile,
     load_scout_feedback,
     record_job_feedback,
@@ -1120,8 +1121,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     domain_id=str(body.get("domain_id") or ""),
                     action=str(body.get("action") or ""),
                     reason=str(body.get("reason") or ""),
+                    note=str(body.get("note") or "").strip()[:600],
+                    scope=str(body.get("scope") or "auto").strip(),
+                    hard_hide=bool(body.get("hard_hide", False)),
                 )
                 self._send_json(res)
+                return
+
+            if path == "/api/scout/feedback/rule-delete":
+                res = delete_feedback_rule(rule_id=str(body.get("rule_id") or ""))
+                self._send_json(res, status=200 if res.get("ok") else 400)
                 return
 
             if path == "/api/scout/expand-watchlist":

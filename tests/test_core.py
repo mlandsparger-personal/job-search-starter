@@ -52,6 +52,7 @@ from job_discovery import (  # noqa: E402
 import job_discovery  # noqa: E402
 from job_manager import analyze_fit  # noqa: E402
 import log_auditor  # noqa: E402
+import passion_scout  # noqa: E402
 from passion_scout import (  # noqa: E402
     _fetch_board_bamboohr,
     _fetch_board_smartrecruiters,
@@ -1595,6 +1596,93 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertIn("`1`", review_txt)
                 self.assertIn("BUG-", review_txt)
                 self.assertIn("dashboard/server.py", review_txt)
+
+    def test_custom_dismiss_note_creates_scoped_downrank_rule_and_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fb_path = root / "scout_feedback.json"
+            cache_path = root / "discovered_jobs.json"
+
+            with (
+                mock.patch.object(passion_scout, "SCOUT_FEEDBACK_PATH", fb_path),
+                mock.patch.object(passion_scout, "DISCOVERED_CACHE_PATH", cache_path),
+                mock.patch.object(
+                    passion_scout,
+                    "load_passion_profile",
+                    return_value=passion_scout.DEFAULT_PASSION_PROFILE,
+                ),
+            ):
+                res = passion_scout.record_job_feedback(
+                    job_id="ns-mgr-1",
+                    company="Northstar EdTech",
+                    role="Senior Manager, Solutions Engineering",
+                    domain_id="k12-edtech",
+                    action="dismiss",
+                    reason="Company / Culture Fit",
+                    note="Having worked at Northstar EdTech in the past, avoid manager roles there because of management culture",
+                    scope="auto",
+                    hard_hide=False,
+                    use_ai=False,
+                )
+                self.assertTrue(res["ok"])
+                rule = res["created_rule"]
+                self.assertIsNotNone(rule)
+                self.assertEqual(rule["scope"], "company_role")
+                self.assertEqual(rule["company_slug"], "northstar-edtech")
+                self.assertIn("manager", rule["role_keywords"])
+                self.assertEqual(rule["penalty"], 35)
+                self.assertFalse(rule["hard_hide"])
+
+                fb = passion_scout.load_scout_feedback()
+                self.assertEqual(len(fb["rules"]), 1)
+
+                fake_fit = {"fit_score": 88, "matched_keywords": ["edtech", "apis"], "missing_keywords": []}
+                raw_jobs = [
+                    {
+                        "id": "ns-eng-mgr",
+                        "company": "Northstar EdTech",
+                        "role": "Engineering Manager",
+                        "domain_id": "k12-edtech",
+                        "jd_text": "Manage K-12 platform engineering teams.",
+                        "is_watchlist": True,
+                    },
+                    {
+                        "id": "ns-staff-ic",
+                        "company": "Northstar EdTech",
+                        "role": "Staff Solutions Architect",
+                        "domain_id": "k12-edtech",
+                        "jd_text": "Design K-12 integrations.",
+                        "is_watchlist": True,
+                    },
+                    {
+                        "id": "bf-eng-mgr",
+                        "company": "BusFlow EdTech",
+                        "role": "Engineering Manager",
+                        "domain_id": "k12-edtech",
+                        "jd_text": "Manage K-12 routing engineering teams.",
+                        "is_watchlist": True,
+                    },
+                ]
+                with (
+                    mock.patch.object(passion_scout, "choose_best_track", return_value=("edtech-resume", "# Jordan Taylor")),
+                    mock.patch.object(passion_scout, "analyze_fit", return_value=fake_fit),
+                ):
+                    scored = passion_scout.agent_score_two_axis(
+                        raw_jobs,
+                        passion_scout.DEFAULT_PASSION_PROFILE,
+                        fb,
+                        [],
+                    )
+                by_id = {j["id"]: j for j in scored}
+                self.assertEqual(by_id["ns-eng-mgr"]["preference_penalty"], 35)
+                self.assertEqual(by_id["ns-staff-ic"]["preference_penalty"], 0)
+                self.assertEqual(by_id["bf-eng-mgr"]["preference_penalty"], 0)
+                self.assertLess(by_id["ns-eng-mgr"]["priority_score"], by_id["ns-staff-ic"]["priority_score"])
+                self.assertLess(by_id["ns-eng-mgr"]["priority_score"], by_id["bf-eng-mgr"]["priority_score"])
+
+                del_res = passion_scout.delete_feedback_rule(rule["id"])
+                self.assertTrue(del_res["ok"])
+                self.assertEqual(len(passion_scout.load_scout_feedback()["rules"]), 0)
 
 
 if __name__ == "__main__":

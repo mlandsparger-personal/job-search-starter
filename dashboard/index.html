@@ -5524,6 +5524,7 @@
                   ${j.direct_ats_resolved ? `<span class="badge good">${uiIcon("check-circle", true)} Direct ATS</span>` : ""}
                   ${j.is_watchlist ? `<span class="badge good">${uiIcon("star", true)} Watchlist</span>` : ""}
                   ${j.below_floor_mission_fit ? `<span class="badge mid">${uiIcon("alert", true)} Mission Fit (&lt;$120K — Check Comp)</span>` : ""}
+                  ${Number(j.preference_penalty || 0) > 0 ? `<span class="badge warn" title="${escapeAttr(j.preference_note || "Matched custom dismiss rule")}">${uiIcon("alert", true)} Down-ranked -${Number(j.preference_penalty)}%: ${escapeHtml(j.preference_note || "Custom preference rule")}</span>` : ""}
                 </div>
                 <div style="font-size:12px;color:var(--text-secondary);margin-top:5px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
                   <span style="display:inline-flex;align-items:center;gap:4px;">${uiIcon("map-pin", true)} ${escapeHtml(j.location || "Remote / US")}</span>
@@ -5578,21 +5579,55 @@
                   onclick="handleScoutFeedbackBtn(this)"
                   title="Hide this listing for 7 days"
                 >${uiIcon("clock", true)} <span>Snooze 7d</span></button>
-                <select
-                  aria-label="Dismiss reason"
-                  style="height:27px;font-size:11.5px;padding:0 8px;border-radius:6px;background:var(--surface-sub);color:var(--text-secondary);border:1px solid var(--border);cursor:pointer;"
-                  data-job-id="${escapeAttr(j.id)}"
-                  data-company="${escapeAttr(j.company || "")}"
-                  data-role="${escapeAttr(j.role || "")}"
-                  data-domain-id="${escapeAttr(j.domain_id || "general-tech")}"
-                  onchange="handleScoutDismissSelect(this)"
-                >
-                  <option value="">Dismiss...</option>
+                <button
+                  class="chip"
+                  type="button"
+                  onclick="toggleScoutDismissPanel(this)"
+                  title="Dismiss with custom note &amp; preference tuning"
+                >${uiIcon("thumbs-down", true)} <span>Dismiss...</span></button>
+              </div>
+            </div>
+            <div
+              class="card-surface scout-dismiss-panel"
+              style="display:none;flex-direction:column;gap:8px;padding:10px 12px;border-left:3px solid var(--warn);background:var(--surface-sub);"
+              data-job-id="${escapeAttr(j.id)}"
+              data-company="${escapeAttr(j.company || "")}"
+              data-role="${escapeAttr(j.role || "")}"
+              data-domain-id="${escapeAttr(j.domain_id || "general-tech")}"
+            >
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <select class="scout-dismiss-reason" aria-label="Dismiss reason" style="flex:1;min-width:170px;height:30px;font-size:12px;">
+                  <option value="Company / Culture Fit">Company / Culture Fit</option>
                   <option value="Wrong Role">Wrong Role</option>
                   <option value="Uninteresting Industry">Uninteresting Industry</option>
                   <option value="Comp Too Low">Comp Too Low</option>
                   <option value="Not Remote">Not Remote</option>
+                  <option value="Other / Custom">Other / Custom</option>
                 </select>
+                <select class="scout-dismiss-scope" aria-label="Future search scope" style="flex:1;min-width:210px;height:30px;font-size:12px;">
+                  <option value="auto">Auto-tune from my note (Recommended)</option>
+                  <option value="company_role">Similar roles at this company (-35 Priority)</option>
+                  <option value="company">All roles at this company (-30 Priority)</option>
+                  <option value="role_type">Similar role type anywhere (-20 Priority)</option>
+                  <option value="domain">This industry / domain (-15 Priority)</option>
+                  <option value="posting_only">This posting only (no future tuning)</option>
+                </select>
+              </div>
+              <textarea
+                class="scout-dismiss-note"
+                rows="2"
+                style="width:100%;min-height:52px;font-size:12px;"
+                placeholder="Optional explanation to tune future scans (e.g., worked at this company before and want to avoid manager roles here, prefer hands-on IC scope)..."
+              ></textarea>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-secondary);cursor:pointer;">
+                  <input type="checkbox" class="scout-dismiss-hardhide" style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
+                  <span>Auto-hide future matches instead of down-ranking</span>
+                </label>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="chip" onclick="toggleScoutDismissPanel(this, false)">Cancel</button>
+                  <button type="button" class="secondary" onclick="submitScoutDismissPanel(this)">Dismiss &amp; Tune Scout</button>
+                </div>
               </div>
             </div>
           </div>
@@ -5612,19 +5647,40 @@
       }, btn);
     }
 
-    async function handleScoutDismissSelect(sel) {
-      if (!sel || !sel.value) return;
-      const reason = sel.value;
+    function toggleScoutDismissPanel(el, forceOpen) {
+      const card = el && el.closest ? el.closest(".card-surface[data-dismiss-host], .card-surface") : null;
+      if (!card) return;
+      const rootCard = card.classList.contains("scout-dismiss-panel") ? card.parentElement : card;
+      const panel = rootCard ? rootCard.querySelector(".scout-dismiss-panel") : null;
+      if (!panel) return;
+      const shouldOpen = forceOpen !== undefined ? Boolean(forceOpen) : (panel.style.display === "none");
+      panel.style.display = shouldOpen ? "flex" : "none";
+      if (shouldOpen) {
+        const noteEl = panel.querySelector(".scout-dismiss-note");
+        if (noteEl) noteEl.focus();
+      }
+    }
+
+    async function submitScoutDismissPanel(btn) {
+      const panel = btn && btn.closest ? btn.closest(".scout-dismiss-panel") : null;
+      if (!panel) return;
+      const reason = (panel.querySelector(".scout-dismiss-reason")?.value || "Company / Culture Fit").trim();
+      const scope = (panel.querySelector(".scout-dismiss-scope")?.value || "auto").trim();
+      const note = (panel.querySelector(".scout-dismiss-note")?.value || "").trim();
+      const hardHide = Boolean(panel.querySelector(".scout-dismiss-hardhide")?.checked);
       const ok = await submitScoutFeedback({
-        job_id: sel.dataset.jobId || "",
-        company: sel.dataset.company || "",
-        role: sel.dataset.role || "",
-        domain_id: sel.dataset.domainId || "general-tech",
+        job_id: panel.dataset.jobId || "",
+        company: panel.dataset.company || "",
+        role: panel.dataset.role || "",
+        domain_id: panel.dataset.domainId || "general-tech",
         action: "dismiss",
-        reason
-      }, sel);
-      if (!ok) {
-        sel.value = "";
+        reason,
+        note,
+        scope,
+        hard_hide: hardHide
+      }, btn);
+      if (ok) {
+        panel.style.display = "none";
       }
     }
 
@@ -5657,7 +5713,10 @@
           const verb = payload.action === "like"
             ? "Liked"
             : (payload.action === "snooze" ? "Snoozed 7d" : (payload.action === "dismiss" ? "Dismissed" : "Restored"));
-          notify(`${verb}: ${payload.company || "Role"}${payload.reason && payload.action === "dismiss" ? ` (${payload.reason})` : ""}`);
+          const ruleTxt = data.created_rule && data.created_rule.summary
+            ? ` — Tuned: ${data.created_rule.summary}`
+            : "";
+          notify(`${verb}: ${payload.company || "Role"}${payload.reason && payload.action === "dismiss" ? ` (${payload.reason})` : ""}${ruleTxt}`);
           return true;
         }
         alert(data.error || "Could not record feedback");
@@ -5876,28 +5935,98 @@
       }).join("");
     }
 
+    async function deleteScoutFeedbackRule(ruleId, btnEl = null) {
+      if (!ruleId) return;
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await apiFetch("/api/scout/feedback/rule-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rule_id: ruleId })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Could not remove preference rule");
+          return;
+        }
+        if (data.feedback !== undefined) {
+          SCOUT_FEEDBACK = clonePlain(data.feedback);
+          STATE.scout_feedback = SCOUT_FEEDBACK;
+        }
+        if (data.discovered_jobs) {
+          STATE.discovered_jobs = data.discovered_jobs;
+        }
+        renderDiscoverDomainControls();
+        renderDiscoveredJobs();
+        renderScoutFeedbackMemory();
+        notify("Removed preference rule & recalculated Priority scores!");
+      } catch (e) {
+        alert("Rule delete error: " + e);
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
     function renderScoutFeedbackMemory() {
       const container = document.getElementById("scoutFeedbackMemoryContainer");
       const badge = document.getElementById("scoutFeedbackSummaryBadge");
+      const fbObj = SCOUT_FEEDBACK !== null ? SCOUT_FEEDBACK : (STATE && STATE.scout_feedback);
+      const rules = (fbObj && Array.isArray(fbObj.rules)) ? fbObj.rules : [];
       const items = normalizeScoutFeedbackItems();
       const likes = items.filter(i => i.action === "like").length;
       const snoozes = items.filter(i => i.action === "snooze").length;
       const dismissals = items.filter(i => i.action === "dismiss").length;
 
       if (badge) {
-        badge.textContent = `${likes} Liked · ${snoozes} Snoozed · ${dismissals} Dismissed`;
+        badge.textContent = `${likes} Liked · ${snoozes} Snoozed · ${dismissals} Dismissed · ${rules.length} Rule${rules.length === 1 ? "" : "s"}`;
       }
       if (!container) return;
-      if (!items.length) {
-        container.innerHTML = `<div class="card-surface" style="color:var(--muted);font-size:12px;">No feedback recorded yet. Like, Snooze, or Dismiss roles in the Passion Job Scout tab to tune your recommendations.</div>`;
+      if (!items.length && !rules.length) {
+        container.innerHTML = `<div class="card-surface" style="color:var(--muted);font-size:12px;">No feedback recorded yet. Like, Snooze, or Dismiss roles (with optional notes) in the Passion Job Scout tab to tune your recommendations.</div>`;
         return;
       }
+
+      const scopeLabels = {
+        company_role: "Company + Role Type",
+        company: "Entire Company",
+        role_type: "Role Type Anywhere",
+        domain: "Industry / Domain"
+      };
+      const rulesHtml = rules.length ? `
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+          <div style="font-size:11px;font-weight:700;color:var(--warn);text-transform:uppercase;">Active Learned Preference Rules (${rules.length})</div>
+          ${[...rules].reverse().map(r => {
+            const effectBadge = r.hard_hide
+              ? `<span class="badge danger">Auto-Hide</span>`
+              : `<span class="badge warn">-${Number(r.penalty || 25)} Priority</span>`;
+            const scLbl = scopeLabels[String(r.scope || "")] || String(r.scope || "Rule");
+            const kwStr = Array.isArray(r.role_keywords) && r.role_keywords.length
+              ? ` · Keywords: ${escapeHtml(r.role_keywords.join(", "))}`
+              : "";
+            return `
+              <div class="card-surface" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-left:3px solid var(--warn);">
+                <div style="min-width:220px;flex:1;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    ${effectBadge}
+                    <span class="badge blue">${escapeHtml(scLbl)}</span>
+                    <strong style="font-size:12.5px;color:var(--text);">${escapeHtml(r.summary || "Custom Preference Rule")}</strong>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">
+                    ${r.note ? `Note: "${escapeHtml(r.note)}"` : (r.reason ? `Reason: ${escapeHtml(r.reason)}` : "")}${kwStr}
+                  </div>
+                </div>
+                <button type="button" class="chip" data-del-rule="${escapeAttr(r.id || "")}">${uiIcon("trash", true)} <span>Remove Rule</span></button>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      ` : "";
 
       const domainNames = getDomainNameMap();
       const sorted = [...items]
         .sort((a, b) => String(b.updated_at || b.timestamp || "").localeCompare(String(a.updated_at || a.timestamp || "")))
         .slice(0, 40);
-      container.innerHTML = sorted.map(it => {
+      const itemsHtml = sorted.map(it => {
         const badgeCls = it.action === "like" ? "good" : (it.action === "snooze" ? "blue" : "mid");
         const iconName = it.action === "like" ? "thumbs-up" : (it.action === "snooze" ? "clock" : "thumbs-down");
         const actionLabel = it.action === "like" ? "Liked" : (it.action === "snooze" ? "Snoozed" : "Dismissed");
@@ -5913,7 +6042,7 @@
                 ${domName ? `<span class="badge">${escapeHtml(domName)}</span>` : ""}
               </div>
               <div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">
-                ${it.reason ? `Reason: ${escapeHtml(it.reason)}` : "Recorded feedback"}${snoozeUntil}
+                ${it.reason ? `Reason: ${escapeHtml(it.reason)}` : "Recorded feedback"}${it.note ? ` — "${escapeHtml(it.note)}"` : ""}${snoozeUntil}
                 ${ts ? ` · ${escapeHtml(String(ts).substring(0, 16).replace("T", " "))}` : ""}
               </div>
             </div>
@@ -5930,6 +6059,11 @@
           </div>
         `;
       }).join("");
+
+      container.innerHTML = rulesHtml + itemsHtml;
+      container.querySelectorAll("[data-del-rule]").forEach(btn => {
+        btn.onclick = () => deleteScoutFeedbackRule(btn.dataset.delRule || "", btn);
+      });
     }
 
     function syncScoutDomToDraft() {
