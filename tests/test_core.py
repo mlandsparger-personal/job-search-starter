@@ -9,6 +9,7 @@ Run:
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import socket
@@ -50,6 +51,7 @@ from job_discovery import (  # noqa: E402
 )
 import job_discovery  # noqa: E402
 from job_manager import analyze_fit  # noqa: E402
+import log_auditor  # noqa: E402
 from passion_scout import (  # noqa: E402
     _fetch_board_bamboohr,
     _fetch_board_smartrecruiters,
@@ -58,6 +60,7 @@ from passion_scout import (  # noqa: E402
     _normalize_ats_token,
     _scrub_pii,
 )
+import question_crafter  # noqa: E402
 from question_crafter import (  # noqa: E402
     _detect_product_audit_target,
     _extract_resume_context,
@@ -65,9 +68,12 @@ from question_crafter import (  # noqa: E402
     _synthesize_structured_answer,
 )
 from resume_importer import MAX_UPLOAD_BYTES, import_resume_file  # noqa: E402
+import resume_tailor  # noqa: E402
 from resume_tailor import tailor_resume_and_cover_letter, validate_public_http_url  # noqa: E402
 from server import _is_loopback_origin, resolve_safe_export_file  # noqa: E402
+import slack_notify  # noqa: E402
 from slack_notify import save_slack_config  # noqa: E402
+import story_bank  # noqa: E402
 from unemployment_report import STATE_WORK_SEARCH_PRESETS, _sanitize_portal_url  # noqa: E402
 
 
@@ -1358,6 +1364,186 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertIn("Northstar EdTech", rec_b)
         self.assertIn("80%", rec_b)
         self.assertNotIn("Datadog-to-Grafana metric dashboards", con_b)
+
+    def test_log_auditor_dedup_watermark_severity_and_slack(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log_path = root / "server.log"
+            bugs_dir = root / "bugs"
+            manifest_path = bugs_dir / "bugs.json"
+            index_path = bugs_dir / "README.md"
+            state_path = root / "log_audit_state.json"
+
+            now_str = (
+                datetime.datetime.now(datetime.timezone.utc)
+                .astimezone()
+                .replace(microsecond=0)
+                .isoformat()
+            )
+            slack_hook = "https://hooks.slack.com/" + "services/T999999/B999999/FakeTestSecret99"
+            log_lines = [
+                f"[{now_str}] [Auto-Poller] Checked=12 failed=0 — inbox clean",
+                f"[{now_str}] Traceback (most recent call last):",
+                '  File "/Users/tester/Code/app/run.py", line 42, in sync',
+                f"RuntimeError: Failed posting alert for tester@example.org via {slack_hook}",
+                f"[{now_str}] Traceback (most recent call last):",
+                '  File "/Users/tester/Code/app/run.py", line 42, in sync',
+                f"RuntimeError: Failed posting alert for tester@example.org via {slack_hook}",
+                f"[{now_str}] [Auto-Poller Warning] HTTP Error 502: Bad Gateway",
+            ]
+            log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+
+            slack_payloads = []
+
+            def _fake_post(payload):
+                slack_payloads.append(payload)
+                return {"ok": True}
+
+            with (
+                mock.patch.object(log_auditor, "LOG_PATH", log_path),
+                mock.patch.object(log_auditor, "BUGS_DIR", bugs_dir),
+                mock.patch.object(log_auditor, "BUGS_MANIFEST_PATH", manifest_path),
+                mock.patch.object(log_auditor, "BUGS_INDEX_PATH", index_path),
+                mock.patch.object(log_auditor, "STATE_PATH", state_path),
+                mock.patch.object(
+                    slack_notify,
+                    "get_slack_config",
+                    return_value={"slack_enabled": True, "webhook_url": slack_hook},
+                ),
+                mock.patch.object(slack_notify, "post_to_slack_webhook", side_effect=_fake_post),
+            ):
+                res1 = log_auditor.scan_server_logs(run_ai_triage=False, send_slack=True)
+                self.assertTrue(res1["ok"])
+                self.assertEqual(len(res1["new_bugs"]), 2)
+                self.assertEqual(res1["summary"]["p1_count"], 1)
+                self.assertEqual(res1["summary"]["p3_count"], 1)
+                self.assertEqual(len(slack_payloads), 1)
+                self.assertTrue(index_path.exists())
+                self.assertTrue(manifest_path.exists())
+
+                md_files = list(bugs_dir.glob("BUG-*.md"))
+                self.assertEqual(len(md_files), 2)
+                combined_md = "\n".join(p.read_text(encoding="utf-8") for p in md_files)
+                self.assertNotIn("tester@example.org", combined_md)
+                self.assertNotIn("/Users/tester", combined_md)
+                self.assertNotIn("FakeTestSecret99", combined_md)
+                self.assertIn("[REDACTED_EMAIL]", combined_md)
+                self.assertIn("[REDACTED_SLACK_WEBHOOK]", combined_md)
+
+                # Incremental scan with no new log bytes finds 0 events
+                res2 = log_auditor.scan_server_logs(run_ai_triage=False, send_slack=False)
+                self.assertEqual(res2["events_detected"], 0)
+                self.assertEqual(res2["new_bugs"], [])
+
+                # Mark all bugs Fixed and confirm Slack stays silent when healthy
+                for b in res1["summary"]["bugs"]:
+                    log_auditor.update_bug_status(b["id"], "Fixed", resolution_note="Patched")
+                slack_payloads.clear()
+                res_clean = log_auditor.scan_server_logs(run_ai_triage=False, send_slack=True)
+                self.assertTrue(res_clean["slack_result"].get("skipped"))
+                self.assertEqual(len(slack_payloads), 0)
+
+                # Appending recurring error reopens the Fixed bug and alerts Slack
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        f"[{now_str}] Traceback (most recent call last):\n"
+                        '  File "/Users/tester/Code/app/run.py", line 42, in sync\n'
+                        f"RuntimeError: Failed posting alert for tester@example.org via {slack_hook}\n"
+                    )
+                res_reopen = log_auditor.scan_server_logs(run_ai_triage=False, send_slack=True)
+                self.assertEqual(len(res_reopen["reopened_bugs"]), 1)
+                self.assertEqual(res_reopen["reopened_bugs"][0]["status"], "Open")
+                self.assertGreaterEqual(res_reopen["reopened_bugs"][0]["reopened_count"], 1)
+                self.assertEqual(len(slack_payloads), 1)
+
+    def test_story_bank_and_clarify_first_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sb_path = root / "story-bank.md"
+            apps_dir = root / "applications"
+            app_dir = apps_dir / "medcheck-ai-qa-lead"
+            app_dir.mkdir(parents=True)
+            master_md = root / "master-resume.md"
+
+            synthetic_resume = (
+                "# Jordan Taylor\n"
+                "**Staff QA Lead**\n"
+                "Denver, CO\n\n"
+                "## Experience\n"
+                "### Northstar EdTech — QA Lead (2019 – 2023)\n"
+                "- Protected FERPA student PII rosters across SOC-II Type II audited SIS sync pipelines.\n"
+                "- Reduced manual regression cycle time by 80% via Playwright release gates.\n"
+            )
+            master_md.write_text(synthetic_resume, encoding="utf-8")
+            (app_dir / "resume.md").write_text(synthetic_resume, encoding="utf-8")
+            (app_dir / "meta.json").write_text(
+                '{"company": "MedCheck AI", "role": "Software Quality Engineering Lead", "status": "Applied"}',
+                encoding="utf-8",
+            )
+            (app_dir / "job-description.md").write_text(
+                "SaMD FDA regulated quality engineering role requiring verification, traceability, and risk management.",
+                encoding="utf-8",
+            )
+
+            add_res = story_bank.append_story_to_bank(
+                title="Protecting Regulated Student PII & Traceability",
+                story_text="Led SOC-II and FERPA verification controls across automated EdTech sync gates at Northstar EdTech.",
+                tags=["ferpa", "pii", "verification", "traceability"],
+                employers="Northstar EdTech",
+                best_for="Compliance and regulated verification questions",
+                path=sb_path,
+            )
+            self.assertTrue(add_res["ok"])
+            self.assertEqual(add_res["count"], 1)
+
+            matched = story_bank.match_relevant_stories(
+                "FDA verification traceability student PII privacy",
+                md_text=sb_path.read_text(encoding="utf-8"),
+                limit=3,
+            )
+            self.assertEqual(len(matched), 1)
+            self.assertEqual(matched[0]["title"], "Protecting Regulated Student PII & Traceability")
+
+            with (
+                mock.patch.object(question_crafter, "APPS_DIR", apps_dir),
+                mock.patch.object(question_crafter, "MASTER_MD_PATH", master_md),
+                mock.patch.object(question_crafter, "load_tracker", return_value={"applications": []}),
+                mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(False, "auto")),
+            ):
+                clar = question_crafter.clarify_application_question(
+                    slug="medcheck-ai-qa-lead",
+                    question="What experience do you have testing FDA SaMD software verification and risk management?",
+                    story_bank_path=sb_path,
+                )
+                self.assertTrue(clar["ok"])
+                self.assertGreaterEqual(len(clar["matched_stories"]), 1)
+                self.assertGreaterEqual(len(clar["questions"]), 1)
+
+                crafted = question_crafter.craft_application_answer(
+                    slug="medcheck-ai-qa-lead",
+                    question="What experience do you have testing FDA SaMD software verification and risk management?",
+                    style="both",
+                    save_to_qa_file=True,
+                    use_web_research=False,
+                    clarification_answers=[
+                        {
+                            "id": "regulated_bridge",
+                            "label": "Compliance & Audit Controls",
+                            "question": "Which verification artifacts did you maintain?",
+                            "answer": "Maintained requirement-to-test traceability matrices and change-control rollback runbooks.",
+                        }
+                    ],
+                    save_to_story_bank=True,
+                    story_title="Jordan Traceability & Change Controls",
+                    story_tags=["traceability", "risk-management"],
+                    story_bank_path=sb_path,
+                )
+                self.assertTrue(crafted["ok"])
+                self.assertEqual(crafted["saved_story_title"], "Jordan Traceability & Change Controls")
+                self.assertTrue((app_dir / "qa-responses.md").exists())
+                sb_after = sb_path.read_text(encoding="utf-8")
+                self.assertIn("Jordan Traceability & Change Controls", sb_after)
+                self.assertIn("rollback runbooks", sb_after)
 
 
 if __name__ == "__main__":

@@ -1638,6 +1638,7 @@
     </nav>
 
     <div style="display:flex;gap:8px;align-items:center;" class="top-actions-bar">
+      <button class="chip" id="headerBugsBadge" style="display:none;" onclick="openBugsAuditorView()" title="Open & P1/P2 log audit bugs">0 Bugs</button>
       <button class="secondary btn-icon-only" onclick="toggleTheme()" id="btnThemeToggle" title="Switch between Dark and Light mode" aria-label="Toggle color theme">
         <svg class="ui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1849,49 +1850,99 @@
       </div>
     </div>
 
-    <!-- VIEW 1: MASTER & TRACK RESUMES -->
+    <!-- VIEW 1: MASTER & TRACK RESUMES + CAREER STORY BANK -->
     <div class="workspace" id="viewMaster" style="display:none;">
-      <div class="panel-box" style="flex:0 0 auto;">
-        <h3>
-          <span class="panel-title-group">
-            <svg class="ui-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            <span>Canonical Master Resume &amp; Role Tracks</span>
-          </span>
-          <button class="secondary" onclick="showView('setup'); setSetupStep(2);">
-            <svg class="ui-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <span>Upload PDF / DOCX or Edit Tracks</span>
-          </button>
-        </h3>
-        <div class="links-bar" id="masterExportLinks">
-          <span style="font-size:12px;color:var(--muted);">Loading resume export links...</span>
+      <div class="subtabs">
+        <button class="subtab active" id="master-tab-resume" onclick="showMasterSubtab('resume')">
+          <svg class="ui-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span>Master Resume &amp; Tracks</span>
+        </button>
+        <button class="subtab" id="master-tab-storybank" onclick="showMasterSubtab('storybank')">
+          <svg class="ui-icon" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span>Career Story Bank (<span id="storyBankCountBadge" class="tnum">0</span>)</span>
+        </button>
+      </div>
+
+      <div id="master-pane-resume" style="display:flex;flex-direction:column;gap:14px;flex:1;">
+        <div class="panel-box" style="flex:0 0 auto;">
+          <h3>
+            <span class="panel-title-group">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>Canonical Master Resume &amp; Role Tracks</span>
+            </span>
+            <button class="secondary" onclick="showView('setup'); setSetupStep(2);">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Upload PDF / DOCX or Edit Tracks</span>
+            </button>
+          </h3>
+          <div class="links-bar" id="masterExportLinks">
+            <span style="font-size:12px;color:var(--muted);">Loading resume export links...</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
+            <input id="driveDocInput" style="flex:1;min-width:260px;" placeholder="Google Doc URL or ID for Master Resume..." />
+            <button class="secondary" onclick="pullFromDrive()">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Pull from Drive</span>
+            </button>
+            <button class="secondary" onclick="pushMasterTracksToDrive()">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Push All Tracks</span>
+            </button>
+            <button onclick="saveMaster()">
+              <svg class="ui-icon" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Save &amp; Rebuild PDF/DOCX</span>
+            </button>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
-          <input id="driveDocInput" style="flex:1;min-width:260px;" placeholder="Google Doc URL or ID for Master Resume..." />
-          <button class="secondary" onclick="pullFromDrive()">
-            <svg class="ui-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>Pull from Drive</span>
-          </button>
-          <button class="secondary" onclick="pushMasterTracksToDrive()">
-            <svg class="ui-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <span>Push All Tracks</span>
-          </button>
-          <button onclick="saveMaster()">
-            <svg class="ui-icon" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-            <span>Save &amp; Rebuild PDF/DOCX</span>
-          </button>
+
+        <div class="panel-box" style="flex:1;min-height:460px;">
+          <h3>
+            <span>Canonical Master Resume (<code style="font-size:12px;color:var(--text-secondary);">master/master-resume.md</code>)</span>
+            <button class="chip" id="btn-toggle-masterEditor" onclick="toggleMdEditor('masterEditor')">
+              <svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <span>Edit Markdown</span>
+            </button>
+          </h3>
+          <div id="preview-masterEditor" class="md-preview"></div>
+          <textarea id="masterEditor" style="display:none;" oninput="refreshPreview('masterEditor')"></textarea>
         </div>
       </div>
 
-      <div class="panel-box" style="flex:1;min-height:460px;">
-        <h3>
-          <span>Canonical Master Resume (<code style="font-size:12px;color:var(--text-secondary);">master/master-resume.md</code>)</span>
-          <button class="chip" id="btn-toggle-masterEditor" onclick="toggleMdEditor('masterEditor')">
-            <svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-            <span>Edit Markdown</span>
-          </button>
-        </h3>
-        <div id="preview-masterEditor" class="md-preview"></div>
-        <textarea id="masterEditor" style="display:none;" oninput="refreshPreview('masterEditor')"></textarea>
+      <div id="master-pane-storybank" style="display:none;flex-direction:column;gap:14px;flex:1;">
+        <div class="panel-box" style="flex:0 0 auto;">
+          <h3>
+            <span>Persistent Career Story Bank (<code style="font-size:12px;color:var(--text-secondary);">master/story-bank.md</code>)</span>
+            <button onclick="saveStoryBankMd()" id="btnSaveStoryBank">Save Story Bank</button>
+          </h3>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
+            Store reusable STAR war stories, regulated domain bridges, and difficult release tradeoffs here. Craft Answer, Cover Letter tailoring, and Interview Prep automatically pull matching stories—so you never repeat the same context twice.
+          </div>
+          <details style="border-top:1px solid var(--border);padding-top:10px;">
+            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--link);">+ Add New Story to Bank</summary>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:10px;">
+              <input id="sbNewTitle" placeholder="Story Title (e.g., Preventing Silent Schema Drift in District Sync)" />
+              <input id="sbNewEmployers" placeholder="Verified Employer(s) (e.g., Acme Cloud, EduSync Corp)" />
+              <input id="sbNewTags" placeholder="Tags (comma-separated: qa, pii, ferpa, release)" />
+              <input id="sbNewBestFor" placeholder="Best For (e.g., Release pushback, compliance screening)" />
+            </div>
+            <textarea id="sbNewStory" style="width:100%;min-height:80px;margin-top:8px;" placeholder="Write your verified STAR story (Situation, Task, Action, quantifiable Result)..."></textarea>
+            <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+              <button class="secondary" onclick="addNewStoryBankEntry()" id="btnAddStoryBank">Add Story to Bank</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="panel-box" style="flex:1;min-height:440px;">
+          <h3>
+            <span>Story Bank Document</span>
+            <button class="chip" id="btn-toggle-storyBankEditor" onclick="toggleMdEditor('storyBankEditor')">
+              <svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <span>Edit Markdown</span>
+            </button>
+          </h3>
+          <div id="preview-storyBankEditor" class="md-preview"></div>
+          <textarea id="storyBankEditor" style="display:none;" oninput="refreshPreview('storyBankEditor')"></textarea>
+        </div>
       </div>
     </div>
 
@@ -2099,9 +2150,11 @@
               <input type="checkbox" id="customAppQuestionWebResearch" checked />
               <span>Live web research on product / question</span>
             </label>
-            <button onclick="submitCustomAppQuestion()" id="btnCraftAnswer" style="width:100%;justify-content:center;">Craft Tailored Answer</button>
+            <button type="button" class="secondary" onclick="clarifyCustomAppQuestion()" id="btnClarifyQuestion" style="width:100%;justify-content:center;">Clarify First (Ask Me)</button>
+            <button onclick="submitCustomAppQuestion(false)" id="btnCraftAnswer" style="width:100%;justify-content:center;">Craft Tailored Answer</button>
           </div>
         </div>
+        <div id="customAppClarifyBox" class="card-surface" style="display:none;flex-direction:column;gap:10px;border-left:3px solid var(--purple);"></div>
         <div id="customAppQuestionResult" style="display:none;flex-direction:column;gap:10px;border-top:1px solid var(--border);padding-top:10px;"></div>
       </div>
 
@@ -2754,6 +2807,28 @@
             </div>
             <button class="chip" onclick="copyField('git config core.hooksPath .githooks', 'Git Hook Command')">Copy</button>
           </div>
+        </div>
+      </div>
+
+      <!-- 9. Twice-Daily Automated Bug Tracker & Log Auditor -->
+      <div class="panel-box" id="bugAuditorPanel" style="flex:0 0 auto;margin-bottom:24px;border-color:rgba(245,158,11,0.35);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3 style="margin:0;">
+              <span>9. Twice-Daily Server Log Auditor &amp; <code>bugs/</code> Tracker</span>
+              <span class="badge" id="bugsSummaryBadge">Checking...</span>
+            </h3>
+            <div id="bugsAuditMeta" style="font-size:12px;color:var(--text-secondary);margin-top:4px;">
+              Scans <code>tracker/server.log</code> automatically at <strong>08:00 &amp; 18:00 MT</strong>, creates Markdown reports in <code>bugs/</code>, runs Antigravity triage on new errors, and alerts Slack on P1/P2 findings.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button class="secondary" id="btnScanBugsQuick" onclick="scanBugsNow(false)">Quick Scan (No AI)</button>
+            <button id="btnScanBugsAi" onclick="scanBugsNow(true)">Scan Logs &amp; Triage Now</button>
+          </div>
+        </div>
+        <div id="bugsListContainer" style="display:flex;flex-direction:column;gap:10px;margin-top:6px;">
+          <div style="font-size:12px;color:var(--muted);">Loading tracked bug reports...</div>
         </div>
       </div>
     </div>
@@ -3767,6 +3842,11 @@
           document.getElementById("masterEditor").value = STATE.master_resume || "";
           refreshPreview("masterEditor");
           renderMasterExportLinks();
+          const sbEd = document.getElementById("storyBankEditor");
+          if (sbEd) {
+            sbEd.value = STATE.story_bank_md || "";
+            refreshPreview("storyBankEditor");
+          }
           const gd = (STATE.profile && STATE.profile.google_drive) || {};
           const isDemoMode = new URLSearchParams(window.location.search).get("demo") === "1" || new URLSearchParams(window.location.search).get("sanitize") === "1";
           if (isDemoMode) {
@@ -3775,10 +3855,20 @@
             if (masterPrev) {
               masterPrev.innerHTML = maskDemoPiiHtml(masterPrev.innerHTML);
             }
+            const sbPrev = document.getElementById("preview-storyBankEditor");
+            if (sbPrev) {
+              sbPrev.innerHTML = maskDemoPiiHtml(sbPrev.innerHTML);
+            }
           } else {
             document.getElementById("driveDocInput").value = gd.master_resume_url || gd.master_resume_doc_id || "";
           }
         }
+        const sbBadge = document.getElementById("storyBankCountBadge");
+        if (sbBadge) {
+          const sbCnt = STATE.story_bank_count != null ? STATE.story_bank_count : ((STATE.story_bank_stories || []).length);
+          sbBadge.textContent = String(sbCnt);
+        }
+        renderHeaderBugsBadge(STATE.bug_summary || null);
         syncWorkSearchLabels((STATE.profile && STATE.profile.work_search_reporting) || null);
         updatePollerIndicator();
         updateKpis();
@@ -4672,6 +4762,11 @@
         renderPipelineDetails();
       } else if (view === "master") {
         document.getElementById("headerTitle").textContent = "Master Resumes & Track Templates";
+        const sbEd = document.getElementById("storyBankEditor");
+        if (sbEd) {
+          if (!sbEd.value && STATE && STATE.story_bank_md) sbEd.value = STATE.story_bank_md;
+          refreshPreview("storyBankEditor");
+        }
       } else if (view === "discover") {
         document.getElementById("headerTitle").textContent = "Passion Job Scout & LinkedIn Optimizer";
         syncScoutStateFromGlobal();
@@ -4697,6 +4792,7 @@
         document.getElementById("headerTitle").textContent = "System Architecture & Guide";
         refreshHelpLog();
         loadQualityGateStatus();
+        loadBugsAuditor();
       }
     }
 
@@ -5355,6 +5451,19 @@
           `${j.company} ${j.role} ${j.location} ${j.domain_name || ""} ${j.scout_note || ""} ${(j.matched_keywords || []).join(" ")} ${j.jd_text || ""}`.toLowerCase().includes(queryFilter)
         );
       }
+
+      filtered.sort((a, b) => {
+        const pa = Number(a.priority_score ?? a.fit_score ?? 0);
+        const pb = Number(b.priority_score ?? b.fit_score ?? 0);
+        if (pb !== pa) return pb - pa;
+        const sa = Number(a.skill_fit ?? a.fit_score ?? 0);
+        const sb = Number(b.skill_fit ?? b.fit_score ?? 0);
+        if (sb !== sa) return sb - sa;
+        const fa = Number(a.passion_fit ?? 0);
+        const fb = Number(b.passion_fit ?? 0);
+        if (fb !== fa) return fb - fa;
+        return String(b.updated_at || b.posted_at || "").localeCompare(String(a.updated_at || a.posted_at || ""));
+      });
 
       const countLbl = document.getElementById("discoverCountLabel");
       if (countLbl) {
@@ -6851,6 +6960,12 @@
         updateQuestionCrafterVisibility(meta.status);
         const qRes = document.getElementById("customAppQuestionResult");
         if (qRes) qRes.style.display = "none";
+        const qClar = document.getElementById("customAppClarifyBox");
+        if (qClar) {
+          qClar.style.display = "none";
+          qClar.innerHTML = "";
+        }
+        window.LAST_CLARIFY_DATA = null;
         setElVal("customAppQuestionInput", "");
         setElVal("customAppQuestionContext", "");
 
@@ -6913,13 +7028,114 @@
       }
     }
 
-    async function submitCustomAppQuestion() {
+    window.LAST_CLARIFY_DATA = null;
+
+    async function clarifyCustomAppQuestion() {
+      if (!CURRENT_SLUG) return;
+      const inp = document.getElementById("customAppQuestionInput");
+      const ctxInp = document.getElementById("customAppQuestionContext");
+      const btn = document.getElementById("btnClarifyQuestion");
+      const box = document.getElementById("customAppClarifyBox");
+      const question = (inp && inp.value || "").trim();
+      const candidateContext = (ctxInp && ctxInp.value || "").trim();
+
+      if (!question) {
+        alert("Please paste or type an application question first.");
+        if (inp) inp.focus();
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Analyzing Context Gaps...";
+      notify("Checking your Resume & Story Bank to see what targeted details would make this answer stand out...");
+
+      try {
+        const res = await apiFetch(`/api/app/${CURRENT_SLUG}/craft-answer/clarify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question,
+            candidate_context: candidateContext
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Could not analyze question gaps");
+          return;
+        }
+        window.LAST_CLARIFY_DATA = data;
+        const matched = Array.isArray(data.matched_stories) ? data.matched_stories : [];
+        const qs = Array.isArray(data.questions) ? data.questions : [];
+        const modeBadge = data.used_local_ai
+          ? `<span class="badge good">Local AI CLI</span>`
+          : `<span class="badge blue">Guided Story Matcher</span>`;
+        const needBadge = data.needs_clarification
+          ? `<span class="badge warn">Clarification Recommended</span>`
+          : `<span class="badge good">Story Bank Coverage Ready</span>`;
+
+        const matchedHtml = matched.length
+          ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"><span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;">Matched Story Bank:</span>${matched.map(s => `<span class="badge good" title="${escapeHtml(s.employers || "")}">${escapeHtml(s.title || "")}</span>`).join("")}</div>`
+          : `<div style="font-size:11.5px;color:var(--muted);">No existing Story Bank entry matched strongly yet—your notes below can be saved for future applications.</div>`;
+
+        const qsHtml = qs.map((q, idx) => `
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <label style="font-size:12px;font-weight:600;color:var(--text-primary);">${idx + 1}. ${escapeHtml(q.label || "Context Detail")}</label>
+            <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;">${escapeHtml(q.prompt || "")}</div>
+            <textarea class="clarify-ans-input" data-qidx="${idx}" rows="2" placeholder="${escapeHtml(q.placeholder || "Enter brief bullet points or verified facts...")}" style="width:100%;min-height:54px;"></textarea>
+          </div>
+        `).join("");
+
+        box.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:13px;">Quick Context Check Before Drafting</strong>
+              ${modeBadge}
+              ${needBadge}
+            </div>
+            <button type="button" class="chip" id="btnDismissClarify">Close</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5;padding:8px 10px;border-radius:6px;background:rgba(139,92,246,0.08);border:1px solid rgba(139,92,246,0.22);">
+            ${escapeHtml(data.gap_summary || "")}
+          </div>
+          ${matchedHtml}
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:2px;">
+            ${qsHtml}
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+              <input type="checkbox" id="customClarifySaveStory" checked />
+              <span>Save these new details to my Career Story Bank</span>
+            </label>
+            <input id="customClarifyStoryTitle" value="${escapeHtml(data.suggested_story_title || "")}" placeholder="Story title for reuse..." style="flex:1;min-width:220px;" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <button type="button" class="secondary" onclick="submitCustomAppQuestion(false)">Skip &amp; Generate Now</button>
+            <button type="button" onclick="submitCustomAppQuestion(true)">Generate Answer Using My Clarifications</button>
+          </div>
+        `;
+        box.style.display = "flex";
+        const dismissBtn = document.getElementById("btnDismissClarify");
+        if (dismissBtn) {
+          dismissBtn.onclick = () => {
+            box.style.display = "none";
+          };
+        }
+      } catch (e) {
+        alert("Error analyzing question context: " + e);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Clarify First (Ask Me)";
+      }
+    }
+
+    async function submitCustomAppQuestion(useClarifications = false) {
       if (!CURRENT_SLUG) return;
       const inp = document.getElementById("customAppQuestionInput");
       const ctxInp = document.getElementById("customAppQuestionContext");
       const webChk = document.getElementById("customAppQuestionWebResearch");
       const styleSel = document.getElementById("customAppQuestionStyle");
       const btn = document.getElementById("btnCraftAnswer");
+      const clarBox = document.getElementById("customAppClarifyBox");
       const outBox = document.getElementById("customAppQuestionResult");
       const question = (inp.value || "").trim();
       const candidateContext = (ctxInp && ctxInp.value || "").trim();
@@ -6932,9 +7148,35 @@
         return;
       }
 
+      const clarCache = window.LAST_CLARIFY_DATA;
+      const clarificationAnswers = [];
+      let saveToStoryBank = false;
+      let storyTitle = "";
+      let storyTags = [];
+      if (useClarifications && clarBox) {
+        const qsList = (clarCache && Array.isArray(clarCache.questions)) ? clarCache.questions : [];
+        clarBox.querySelectorAll(".clarify-ans-input").forEach(el => {
+          const val = (el.value || "").trim();
+          if (!val) return;
+          const idx = Number(el.dataset.qidx);
+          const qObj = (!Number.isNaN(idx) && qsList[idx]) ? qsList[idx] : {};
+          clarificationAnswers.push({
+            id: qObj.id || `q_${idx + 1}`,
+            label: qObj.label || `Detail ${idx + 1}`,
+            question: qObj.prompt || "",
+            answer: val
+          });
+        });
+        const saveChk = document.getElementById("customClarifySaveStory");
+        const titleInp = document.getElementById("customClarifyStoryTitle");
+        saveToStoryBank = Boolean(clarificationAnswers.length > 0 && saveChk && saveChk.checked);
+        storyTitle = (titleInp && titleInp.value || "").trim();
+        storyTags = (clarCache && Array.isArray(clarCache.suggested_tags)) ? clarCache.suggested_tags : [];
+      }
+
       btn.disabled = true;
       btn.textContent = useWebResearch ? "Researching & Crafting..." : "Crafting Answer...";
-      notify("Crafting tailored response from your resume, accomplishments, company research & web signals...");
+      notify("Crafting tailored response from your resume, Story Bank, company research & web signals...");
 
       try {
         const res = await apiFetch(`/api/app/${CURRENT_SLUG}/craft-answer`, {
@@ -6944,7 +7186,11 @@
             question,
             style,
             candidate_context: candidateContext,
-            use_web_research: useWebResearch
+            use_web_research: useWebResearch,
+            clarification_answers: clarificationAnswers,
+            save_to_story_bank: saveToStoryBank,
+            story_title: storyTitle,
+            story_tags: storyTags
           })
         });
         const data = await res.json();
@@ -6953,6 +7199,9 @@
           return;
         }
 
+        if (clarBox) {
+          clarBox.style.display = "none";
+        }
         if (data.qa_responses_md) {
           document.getElementById("appQaEditor").value = data.qa_responses_md;
           refreshPreview("appQaEditor");
@@ -6962,7 +7211,9 @@
         const conText = data.concise_answer || "";
         const aiText = data.ai_answer || "";
         const groundedPrompt = data.grounded_prompt || "";
-        const modeBadge = data.used_gemini_cli
+        const matchedStories = Array.isArray(data.matched_stories) ? data.matched_stories : [];
+        const savedTitle = data.saved_story_title || "";
+        const modeBadge = (data.used_local_ai || data.used_gemini_cli)
           ? `<span class="badge good">Local AI CLI</span>`
           : `<span class="badge ${data.ai_status === "guardrail_rejected" || data.ai_status === "cli_error" ? "warn" : "blue"}">Deterministic Mode</span>`;
         const aiNoteHtml = data.ai_note
@@ -6970,6 +7221,12 @@
           : "";
         const promptBtnHtml = groundedPrompt
           ? `<button class="chip" id="btnCopyGroundedPrompt" title="Copy full web-researched, guardrail-fenced prompt for any external AI chat">${uiIcon("copy", true)} <span>Copy Grounded Prompt</span></button>`
+          : "";
+        const storyBannerHtml = (matchedStories.length || savedTitle)
+          ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11.5px;">
+              ${matchedStories.length ? `<span style="color:var(--muted);font-weight:600;">Story Bank Used:</span>` + matchedStories.map(s => `<span class="badge blue" title="${escapeHtml(s.employers || "")}">${escapeHtml(s.title || "")}</span>`).join("") : ""}
+              ${savedTitle ? `<span class="badge good">Saved New Story: ${escapeHtml(savedTitle)}</span>` : ""}
+            </div>`
           : "";
 
         outBox.style.display = "flex";
@@ -6986,6 +7243,7 @@
                 <button class="secondary" id="btnCopyAiAns">${uiIcon("copy", true)} <span>Copy Full Response</span></button>
               </div>
             </div>
+            ${storyBannerHtml}
             <div class="md-preview" style="max-height:340px;">${renderMarkdownToHtml(aiText)}</div>
           `;
           document.getElementById("btnCopyAiAns").onclick = () => {
@@ -7006,6 +7264,7 @@
                 <button class="secondary" id="btnCopyOpt2">${uiIcon("copy", true)} <span>Copy Option 2</span></button>
               </div>
             </div>
+            ${storyBannerHtml}
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px;">
               <div class="card-surface">
                 <div style="font-size:11px;font-weight:700;color:var(--link);margin-bottom:6px;text-transform:uppercase;">Option 1 — Recommended (Detailed &amp; Specific)</div>
@@ -7046,12 +7305,310 @@
             notes.map(n => `<div style="margin-bottom:4px;line-height:1.45;">• ${escapeHtml(n)}</div>`).join("");
           outBox.appendChild(notesDiv);
         }
-        notify("Crafted tailored response and saved to Application Q&A!");
+        if (savedTitle) {
+          loadState(false);
+        }
+        notify(savedTitle ? `Crafted answer & saved '${savedTitle}' to Story Bank!` : "Crafted tailored response and saved to Application Q&A!");
       } catch (e) {
         alert("Error crafting answer: " + e);
       } finally {
         btn.disabled = false;
         btn.textContent = "Craft Tailored Answer";
+      }
+    }
+
+    function showMasterSubtab(tab) {
+      const isSb = tab === "storybank";
+      const tabRes = document.getElementById("master-tab-resume");
+      const tabSb = document.getElementById("master-tab-storybank");
+      const paneRes = document.getElementById("master-pane-resume");
+      const paneSb = document.getElementById("master-pane-storybank");
+      if (tabRes) tabRes.classList.toggle("active", !isSb);
+      if (tabSb) tabSb.classList.toggle("active", isSb);
+      if (paneRes) paneRes.style.display = isSb ? "none" : "flex";
+      if (paneSb) paneSb.style.display = isSb ? "flex" : "none";
+      if (isSb) {
+        const sbEd = document.getElementById("storyBankEditor");
+        if (sbEd && !sbEd.value && STATE && STATE.story_bank_md) {
+          sbEd.value = STATE.story_bank_md;
+        }
+        refreshPreview("storyBankEditor");
+      }
+    }
+
+    async function saveStoryBankMd() {
+      const ed = document.getElementById("storyBankEditor");
+      const btn = document.getElementById("btnSaveStoryBank");
+      if (!ed) return;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/story-bank/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: ed.value || "" })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Could not save Story Bank");
+          return;
+        }
+        ed.value = data.markdown || ed.value;
+        refreshPreview("storyBankEditor");
+        if (STATE) {
+          STATE.story_bank_md = ed.value;
+          STATE.story_bank_count = data.count;
+          STATE.story_bank_stories = data.stories || [];
+        }
+        const badge = document.getElementById("storyBankCountBadge");
+        if (badge) badge.textContent = String(data.count || 0);
+        notify(`Saved Story Bank (${data.count || 0} stories)!`);
+      } catch (e) {
+        alert("Error saving Story Bank: " + e);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function addNewStoryBankEntry() {
+      const title = (document.getElementById("sbNewTitle")?.value || "").trim();
+      const employers = (document.getElementById("sbNewEmployers")?.value || "").trim();
+      const tags = (document.getElementById("sbNewTags")?.value || "").trim();
+      const bestFor = (document.getElementById("sbNewBestFor")?.value || "").trim();
+      const story = (document.getElementById("sbNewStory")?.value || "").trim();
+      const btn = document.getElementById("btnAddStoryBank");
+      if (!title || !story) {
+        alert("Please provide both a Story Title and the verified STAR Story narrative.");
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/story-bank/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, employers, tags, best_for: bestFor, story })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Could not add story");
+          return;
+        }
+        const ed = document.getElementById("storyBankEditor");
+        if (ed) {
+          ed.value = data.markdown || "";
+          refreshPreview("storyBankEditor");
+        }
+        if (STATE) {
+          STATE.story_bank_md = data.markdown || "";
+          STATE.story_bank_count = data.count;
+          STATE.story_bank_stories = data.stories || [];
+        }
+        const badge = document.getElementById("storyBankCountBadge");
+        if (badge) badge.textContent = String(data.count || 0);
+        ["sbNewTitle", "sbNewEmployers", "sbNewTags", "sbNewBestFor", "sbNewStory"].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = "";
+        });
+        notify(`Added '${data.title}' to Career Story Bank!`);
+      } catch (e) {
+        alert("Error adding story: " + e);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function renderHeaderBugsBadge(bugSummary) {
+      const badge = document.getElementById("headerBugsBadge");
+      if (!badge) return;
+      const open = Number((bugSummary && bugSummary.open_count) || 0);
+      const p1 = Number((bugSummary && bugSummary.p1_count) || 0);
+      const p2 = Number((bugSummary && bugSummary.p2_count) || 0);
+      if (open <= 0) {
+        badge.style.display = "none";
+        return;
+      }
+      badge.style.display = "inline-flex";
+      const parts = [`${open} Bug${open === 1 ? "" : "s"}`];
+      if (p1 > 0) parts.push(`${p1} P1`);
+      else if (p2 > 0) parts.push(`${p2} P2`);
+      badge.textContent = parts.join(" • ");
+      if (p1 > 0) {
+        badge.style.borderColor = "rgba(239,68,68,0.6)";
+        badge.style.background = "rgba(239,68,68,0.16)";
+        badge.style.color = "var(--danger)";
+      } else {
+        badge.style.borderColor = "rgba(245,158,11,0.55)";
+        badge.style.background = "rgba(245,158,11,0.15)";
+        badge.style.color = "var(--warn)";
+      }
+    }
+
+    function openBugsAuditorView() {
+      showView("help");
+      const panel = document.getElementById("bugAuditorPanel");
+      if (panel && panel.scrollIntoView) {
+        setTimeout(() => panel.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+      }
+      loadBugsAuditor();
+    }
+
+    function renderBugsList(summary) {
+      const badge = document.getElementById("bugsSummaryBadge");
+      const meta = document.getElementById("bugsAuditMeta");
+      const list = document.getElementById("bugsListContainer");
+      if (!list) return;
+      const data = summary || {};
+      const open = Number(data.open_count || 0);
+      const p1 = Number(data.p1_count || 0);
+      const p2 = Number(data.p2_count || 0);
+      const total = Number(data.total_count || 0);
+      const bugs = Array.isArray(data.bugs) ? data.bugs : [];
+
+      if (badge) {
+        if (open === 0) {
+          badge.className = "badge good";
+          badge.textContent = `0 Open (${total} Total)`;
+        } else {
+          badge.className = p1 > 0 ? "badge danger" : "badge warn";
+          badge.textContent = `${open} Open • ${p1} P1 • ${p2} P2`;
+        }
+      }
+      if (meta) {
+        const lastRun = data.last_run_at ? escapeHtml(data.last_run_at) : "Never run yet";
+        meta.innerHTML = `Scans <code>tracker/server.log</code> at <strong>08:00 &amp; 18:00 MT</strong>, persists Markdown reports in <code>bugs/</code>, runs Antigravity triage, and alerts Slack. <strong>Last scan:</strong> ${lastRun} • <strong>Tracked reports:</strong> ${total}`;
+      }
+      renderHeaderBugsBadge(data);
+
+      if (!bugs.length) {
+        list.innerHTML = `<div class="card-surface" style="font-size:12.5px;color:var(--muted);">No errors recorded in <code>bugs/</code>. Click <strong>Quick Scan</strong> or wait for the automatic 08:00 / 18:00 MT log audit.</div>`;
+        return;
+      }
+
+      list.innerHTML = bugs.map(b => {
+        const sev = String(b.severity || "P3");
+        const st = String(b.status || "Open");
+        const isActive = st === "Open" || st === "Triaged";
+        const sevClass = sev === "P1" ? "danger" : (sev === "P2" ? "warn" : "blue");
+        const stClass = isActive ? "warn" : (st === "Fixed" ? "good" : "blue");
+        const samples = Array.isArray(b.samples) ? b.samples : [];
+        const latestSample = samples.length ? samples[samples.length - 1] : "";
+        const bidAttr = escapeHtml(b.id || "");
+        const actionBtns = isActive
+          ? `<button type="button" class="chip" data-bug-action="Fixed" data-bug-id="${bidAttr}">Mark Fixed</button><button type="button" class="chip" data-bug-action="Ignored" data-bug-id="${bidAttr}">Ignore</button>`
+          : `<button type="button" class="chip" data-bug-action="Open" data-bug-id="${bidAttr}">Reopen</button>`;
+        return `
+          <div class="card-surface" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge ${sevClass}">${escapeHtml(sev)}</span>
+                <span class="badge ${stClass}">${escapeHtml(st)}</span>
+                <strong style="font-size:13px;">${escapeHtml(b.title || b.id || "Logged Error")}</strong>
+                <span class="chip">${escapeHtml(b.occurrences || 1)}x</span>
+                ${b.component ? `<span class="chip">${escapeHtml(b.component)}</span>` : ""}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <code style="font-size:11px;color:var(--muted);">bugs/${escapeHtml(b.filename || (b.id + ".md"))}</code>
+                ${actionBtns}
+              </div>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);">
+              First seen: ${escapeHtml(b.first_seen || "—")} • Last seen: ${escapeHtml(b.last_seen || "—")}
+              ${b.resolution_note ? ` • Note: ${escapeHtml(b.resolution_note)}` : ""}
+            </div>
+            <div style="font-size:12px;"><code>${escapeHtml(b.signature || "")}</code></div>
+            ${b.ai_triage ? `<div class="md-preview" style="max-height:180px;font-size:12px;">${renderMarkdownToHtml(b.ai_triage)}</div>` : ""}
+            ${latestSample ? `<details><summary style="cursor:pointer;font-size:11.5px;color:var(--link);">Sanitized Log Excerpt</summary><pre style="margin-top:6px;padding:8px;border-radius:6px;overflow-x:auto;font-size:11px;background:rgba(15,23,42,0.45);">${escapeHtml(latestSample)}</pre></details>` : ""}
+          </div>
+        `;
+      }).join("");
+
+      list.querySelectorAll("[data-bug-action]").forEach(btn => {
+        btn.onclick = () => {
+          updateBugStatusUi(btn.dataset.bugId || "", btn.dataset.bugAction || "");
+        };
+      });
+    }
+
+    async function loadBugsAuditor() {
+      try {
+        const res = await apiFetch("/api/bugs");
+        const data = await res.json();
+        if (data && data.ok) {
+          renderBugsList(data);
+        }
+      } catch (e) {
+        const list = document.getElementById("bugsListContainer");
+        if (list) list.innerHTML = `<div style="font-size:12px;color:var(--danger);">Could not load bug reports: ${escapeHtml(String(e))}</div>`;
+      }
+    }
+
+    async function scanBugsNow(withAi) {
+      const btnQuick = document.getElementById("btnScanBugsQuick");
+      const btnAi = document.getElementById("btnScanBugsAi");
+      if (btnQuick) btnQuick.disabled = true;
+      if (btnAi) btnAi.disabled = true;
+      notify(withAi ? "Scanning server logs & running Antigravity triage..." : "Scanning server logs (deterministic)...");
+      try {
+        const res = await apiFetch("/api/bugs/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ run_ai_triage: Boolean(withAi), send_slack: true })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Log scan failed");
+          return;
+        }
+        const summary = data.summary || {};
+        renderBugsList(summary);
+        if (STATE) {
+          STATE.bug_summary = {
+            open_count: summary.open_count || 0,
+            p1_count: summary.p1_count || 0,
+            p2_count: summary.p2_count || 0,
+            p3_count: summary.p3_count || 0,
+            total_count: summary.total_count || 0,
+            last_run_at: summary.last_run_at || ""
+          };
+        }
+        const aud = data.audit || {};
+        notify(`Audit complete: ${(aud.new_bugs || []).length} new, ${(aud.reopened_bugs || []).length} reopened, ${summary.open_count || 0} open.`);
+      } catch (e) {
+        alert("Error scanning server logs: " + e);
+      } finally {
+        if (btnQuick) btnQuick.disabled = false;
+        if (btnAi) btnAi.disabled = false;
+      }
+    }
+
+    async function updateBugStatusUi(bugId, newStatus) {
+      if (!bugId || !newStatus) return;
+      try {
+        const res = await apiFetch("/api/bugs/status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bug_id: bugId, status: newStatus })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Could not update bug status");
+          return;
+        }
+        if (data.summary) {
+          renderBugsList(data.summary);
+          if (STATE) {
+            STATE.bug_summary = {
+              open_count: data.summary.open_count || 0,
+              p1_count: data.summary.p1_count || 0,
+              p2_count: data.summary.p2_count || 0,
+              p3_count: data.summary.p3_count || 0,
+              total_count: data.summary.total_count || 0,
+              last_run_at: data.summary.last_run_at || ""
+            };
+          }
+        }
+        notify(`Updated ${bugId} -> ${newStatus}`);
+      } catch (e) {
+        alert("Error updating bug status: " + e);
       }
     }
 

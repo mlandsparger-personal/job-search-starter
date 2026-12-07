@@ -94,7 +94,14 @@ from passion_scout import (  # noqa: E402
     run_passion_scout,
     save_passion_profile,
 )
-from question_crafter import craft_application_answer  # noqa: E402
+from log_auditor import (  # noqa: E402
+    _load_audit_state,
+    list_bugs_summary,
+    scan_server_logs,
+    update_bug_status,
+)
+from question_crafter import clarify_application_question, craft_application_answer  # noqa: E402
+import story_bank  # noqa: E402
 from resume_importer import import_resume_file  # noqa: E402
 from resume_tailor import (  # noqa: E402
     _resolve_local_ai_binaries,
@@ -485,6 +492,60 @@ def start_morning_scout_scheduler() -> None:
     t.start()
 
 
+def start_log_audit_scheduler() -> None:
+    """
+    Background daemon thread that checks every 10 minutes whether a twice-daily
+    log audit slot (default 08:00 & 18:00 local time) is due, generates Bug Markdown
+    files in `bugs/`, runs Antigravity triage on new Open errors, and alerts Slack.
+    """
+
+    def _audit_loop() -> None:
+        time.sleep(60)
+        while True:
+            try:
+                prof = load_profile()
+                notif = prof.get("notifications") or {}
+                if notif.get("bug_audit_enabled", True):
+                    raw_slots = notif.get("bug_audit_times") or ["08:00", "18:00"]
+                    slots = sorted(
+                        {
+                            f"{s.split(':', 1)[0].strip().zfill(2)}:{s.split(':', 1)[1].strip().zfill(2)}"
+                            for s in raw_slots
+                            if ":" in str(s)
+                        },
+                        reverse=True,
+                    ) or ["18:00", "08:00"]
+                    now_local = datetime.datetime.now().astimezone()
+                    hhmm = now_local.strftime("%H:%M")
+                    today_str = now_local.date().isoformat()
+                    due_slot = next((sl for sl in slots if hhmm >= sl), "")
+                    if due_slot:
+                        slot_key = f"{today_str}:{due_slot}"
+                        audit_state = _load_audit_state()
+                        completed = set(audit_state.get("completed_slots") or [])
+                        if slot_key not in completed:
+                            res = scan_server_logs(
+                                force_full=False,
+                                run_ai_triage=True,
+                                send_slack=True,
+                                slot_key=slot_key,
+                            )
+                            summ = res.get("summary") or {}
+                            slack_res = res.get("slack_result") or {}
+                            print(
+                                f"[{now_iso()}] [Log Auditor] Slot {slot_key} complete: "
+                                f"new={len(res.get('new_bugs') or [])}, open={summ.get('open_count', 0)} "
+                                f"(slack ok={slack_res.get('ok')})",
+                                flush=True,
+                            )
+            except Exception as exc:
+                print(f"[{now_iso()}] [Log Auditor Warning] {exc}", flush=True)
+            time.sleep(600)
+
+    t = threading.Thread(target=_audit_loop, name="TwiceDailyLogAuditor", daemon=True)
+    t.start()
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         pass
@@ -778,6 +839,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 except Exception:
                     server_log = ""
             setup_status = _compute_setup_status(profile, include_files=False)
+            bug_all = list_bugs_summary()
+            bug_compact = {
+                "open_count": bug_all.get("open_count", 0),
+                "p1_count": bug_all.get("p1_count", 0),
+                "p2_count": bug_all.get("p2_count", 0),
+                "p3_count": bug_all.get("p3_count", 0),
+                "total_count": bug_all.get("total_count", 0),
+                "last_run_at": bug_all.get("last_run_at", ""),
+            }
+            sb_md = story_bank.load_story_bank_markdown()
+            sb_list = story_bank.parse_story_bank(sb_md)
             payload = {
                 "ok": True,
                 "lite": lite,
@@ -788,6 +860,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "tracks": get_track_labels(),
                 "setup_summary": setup_status,
                 "server_log": server_log,
+                "bug_summary": bug_compact,
+                "story_bank_count": len(sb_list),
             }
             if not lite:
                 master_md = MASTER_MD_PATH.read_text(encoding="utf-8") if MASTER_MD_PATH.exists() else ""
@@ -795,9 +869,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 linkedin_md = linkedin_path.read_text(encoding="utf-8") if linkedin_path.exists() else ""
                 payload["master_resume"] = master_md
                 payload["linkedin_profile"] = linkedin_md
+                payload["story_bank_md"] = sb_md
+                payload["story_bank_stories"] = sb_list
                 payload["discovered_jobs"] = load_cached_discovered_jobs()
                 payload["scout_feedback"] = load_scout_feedback()
             self._send_json(payload, enable_etag=True)
+            return
+
+        if path == "/api/bugs":
+            self._send_json(list_bugs_summary())
+            return
+
+        if path == "/api/story-bank":
+            sb_md = story_bank.load_story_bank_markdown()
+            self._send_json(
+                {
+                    "ok": True,
+                    "markdown": sb_md,
+                    "stories": story_bank.parse_story_bank(sb_md),
+                }
+            )
             return
 
         if path == "/api/setup/status":
@@ -1209,6 +1300,50 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": bool(report.get("ok")), "report": report})
                 return
 
+            if path == "/api/bugs/scan":
+                res = scan_server_logs(
+                    force_full=bool(body.get("force_full", False)),
+                    since_hours=float(body["since_hours"]) if body.get("since_hours") is not None else None,
+                    run_ai_triage=True if body.get("run_ai_triage") is None else bool(body.get("run_ai_triage")),
+                    send_slack=True if body.get("send_slack") is None else bool(body.get("send_slack")),
+                    force_slack=bool(body.get("force_slack", False)),
+                )
+                self._send_json({"ok": True, "audit": res, "summary": res.get("summary") or list_bugs_summary()})
+                return
+
+            if path == "/api/bugs/status":
+                res = update_bug_status(
+                    bug_id=str(body.get("bug_id") or ""),
+                    new_status=str(body.get("status") or ""),
+                    resolution_note=str(body.get("note") or ""),
+                )
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/story-bank/save":
+                raw_content = body.get("content") if "content" in body else body.get("story_bank_md", "")
+                res = story_bank.save_story_bank_markdown(str(raw_content or ""))
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/story-bank/add":
+                raw_tags = body.get("tags")
+                if isinstance(raw_tags, str):
+                    tags_list = [t.strip() for t in raw_tags.split(",") if t.strip()]
+                elif isinstance(raw_tags, list):
+                    tags_list = [str(t).strip() for t in raw_tags if str(t).strip()]
+                else:
+                    tags_list = []
+                res = story_bank.append_story_to_bank(
+                    title=str(body.get("title") or ""),
+                    story_text=str(body.get("story") or ""),
+                    tags=tags_list,
+                    employers=str(body.get("employers") or ""),
+                    best_for=str(body.get("best_for") or ""),
+                )
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
             if path == "/api/jobs/fetch-url":
                 url = (body.get("url") or "").strip()
                 res = fetch_job_posting_from_url(url)
@@ -1390,12 +1525,33 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "application": updated_app})
                 return
 
+            if path.startswith("/api/app/") and path.endswith("/craft-answer/clarify"):
+                slug = path.split("/api/app/", 1)[1].rsplit("/craft-answer/clarify", 1)[0].strip("/")
+                question = (body.get("question") or "").strip()
+                candidate_context = str(body.get("candidate_context") or "").strip()
+                res = clarify_application_question(
+                    slug=slug,
+                    question=question,
+                    candidate_context=candidate_context,
+                )
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
             if path.startswith("/api/app/") and path.endswith("/craft-answer"):
                 slug = path.split("/api/app/", 1)[1].rsplit("/craft-answer", 1)[0].strip("/")
                 question = (body.get("question") or "").strip()
                 style = (body.get("style") or "both").strip()
                 candidate_context = str(body.get("candidate_context") or "").strip()
                 use_web_research = True if body.get("use_web_research") is None else bool(body.get("use_web_research"))
+                clarif_ans = body.get("clarification_answers") if isinstance(body.get("clarification_answers"), list) else None
+                save_sb = bool(body.get("save_to_story_bank", False))
+                sb_title = str(body.get("story_title") or "").strip()
+                raw_sb_tags = body.get("story_tags")
+                sb_tags = (
+                    [str(t).strip() for t in raw_sb_tags if str(t).strip()]
+                    if isinstance(raw_sb_tags, list)
+                    else None
+                )
                 res = craft_application_answer(
                     slug=slug,
                     question=question,
@@ -1403,6 +1559,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     save_to_qa_file=True,
                     candidate_context=candidate_context,
                     use_web_research=use_web_research,
+                    clarification_answers=clarif_ans,
+                    save_to_story_bank=save_sb,
+                    story_title=sb_title,
+                    story_tags=sb_tags,
                 )
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return
@@ -1567,10 +1727,11 @@ def main() -> None:
         start_gmail_auto_poller()
         start_github_auto_backup()
         start_morning_scout_scheduler()
+        start_log_audit_scheduler()
 
     port = int(args.port or 8080)
     server = ReusableThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
-    bg_label = "no background pollers" if no_bg else "Gmail Poller + 8h GitHub Backup + 07:30 Morning Scout active"
+    bg_label = "no background pollers" if no_bg else "Gmail Poller + 8h GitHub Backup + 07:30 Morning Scout + Twice-Daily Log Auditor active"
     print(
         f"[{now_iso()}] Job Search Command Center running at http://localhost:{port} ({bg_label})",
         flush=True,

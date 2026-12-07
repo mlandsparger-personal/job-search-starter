@@ -1290,6 +1290,21 @@ def tailor_resume_and_cover_letter(
             for p in ranked_projects[:3]
         ) or "None listed"
 
+        story_bank_block = ""
+        try:
+            import story_bank
+            ws_master_md = MASTER_MD_PATH.read_text(encoding="utf-8") if MASTER_MD_PATH.exists() else ""
+            if story_bank.should_load_workspace_story_bank(master_md, ws_master_md):
+                matched_stories = story_bank.match_relevant_stories(f"{company} {role}\n{clean_jd[:1800]}", limit=2)
+                formatted_sb = story_bank.format_stories_for_prompt(matched_stories, max_chars=1200)
+                if formatted_sb:
+                    story_bank_block = (
+                        "\nVERIFIED CAREER STORY BANK HIGHLIGHTS (OPTIONAL DEPTH FOR COVER LETTER):\n"
+                        f"{formatted_sb}\n"
+                    )
+        except Exception:
+            story_bank_block = ""
+
         prompt = f"""You are an executive resume & cover letter strategist customizing application materials for a specific job posting.
 
 TARGET APPLICATION:
@@ -1302,7 +1317,7 @@ CANDIDATE PASSION & DOMAIN ALIGNMENT CONTEXT:
 - Matched Passion Domain: {dom_line}
 - Watchlist Target Company: {'Yes' if passion_ctx.get('is_watchlist') else 'No'}
 - Ranked Personal Projects from Master Resume:
-{proj_lines}
+{proj_lines}{story_bank_block}
 
 JOB DESCRIPTION:
 {clean_jd[:7000]}
@@ -1340,7 +1355,7 @@ Return ONLY the two documents delimited exactly by these two markers and nothing
 ===COVER_LETTER_MD===
 (full tailored cover letter markdown)"""
 
-        raw_out = _run_local_ai_cli(prompt, timeout_sec=85)
+        raw_out = _run_local_ai_cli(prompt, timeout_sec=130)
         if raw_out and "===RESUME_MD===" in raw_out and "===COVER_LETTER_MD===" in raw_out:
             try:
                 res_part = raw_out.split("===RESUME_MD===", 1)[1].split("===COVER_LETTER_MD===", 1)[0].strip()

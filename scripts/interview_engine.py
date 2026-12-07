@@ -349,6 +349,27 @@ def generate_interview_prep_sheet(
         )
     star_table_md = "\n".join(star_rows)
 
+    matched_sb_section = ""
+    try:
+        import story_bank
+        res_raw = resume_path.read_text(encoding="utf-8") if resume_path.exists() else ""
+        ws_master = MASTER_MD_PATH.read_text(encoding="utf-8") if MASTER_MD_PATH.exists() else ""
+        if story_bank.should_load_workspace_story_bank(res_raw, ws_master):
+            sb_matches = story_bank.match_relevant_stories(f"{company} {role}\n{jd_text[:2000]}", limit=3)
+            if sb_matches:
+                sb_lines = []
+                for item in sb_matches:
+                    emp = f" _({item['employers']})_" if item.get("employers") else ""
+                    sb_lines.append(f"- **{item['title']}**{emp}: {str(item.get('story') or '')[:320]}")
+                matched_sb_section = (
+                    "\n---\n\n"
+                    "## 📖 Matched Stories From Your Story Bank (`master/story-bank.md`)\n"
+                    + "\n".join(sb_lines)
+                    + "\n"
+                )
+    except Exception:
+        matched_sb_section = ""
+
     prep_md = f"""# 🎯 Interview Prep & Cheat Sheet: {company} — {role}
 
 - **Focus Track:** {focus_track}
@@ -372,7 +393,7 @@ def generate_interview_prep_sheet(
 
 | Story | Role & Company | Key Metric / Proof Point | When to Use It |
 | :--- | :--- | :--- | :--- |
-{star_table_md}
+{star_table_md}{matched_sb_section}
 
 ---
 

@@ -511,3 +511,115 @@ def send_morning_scout_slack_digest(
         "blocks": blocks,
     }
     return post_to_slack_webhook(payload)
+
+
+def send_bug_audit_slack_notification(audit_result: dict, force: bool = False) -> dict:
+    """
+    Send a Slack Block Kit alert when the Twice-Daily Log Auditor finds new/reopened
+    errors or open P1/P2 issues in `bugs/`. Stays silent when healthy unless `force=True`.
+    """
+    cfg = get_slack_config()
+    if not force and not cfg.get("slack_enabled", True):
+        return {"ok": True, "skipped": True, "reason": "Slack notifications are disabled."}
+
+    res = audit_result or {}
+    summary = res.get("summary") or {}
+    new_bugs = list(res.get("new_bugs") or [])
+    reopened_bugs = list(res.get("reopened_bugs") or [])
+    all_bugs = list(summary.get("bugs") or [])
+    open_p12 = [b for b in all_bugs if b.get("status") in ("Open", "Triaged") and b.get("severity") in ("P1", "P2")]
+
+    has_findings = bool(new_bugs or reopened_bugs or open_p12)
+    if not force and not has_findings:
+        return {"ok": True, "skipped": True, "reason": "No new, reopened, or open P1/P2 bugs detected."}
+
+    base_url = get_dashboard_base_url()
+    bugs_url = _slack_safe_url(f"{base_url}/?view=help") or "http://localhost:8080/?view=help"
+
+    p1_cnt = int(summary.get("p1_count") or 0)
+    p2_cnt = int(summary.get("p2_count") or 0)
+    p3_cnt = int(summary.get("p3_count") or 0)
+    open_cnt = int(summary.get("open_count") or 0)
+
+    if new_bugs or reopened_bugs:
+        header_text = f"🐞 Log Audit Alert — {len(new_bugs)} New, {len(reopened_bugs)} Reopened ({open_cnt} Open)"
+    elif open_cnt > 0:
+        header_text = f"🐞 Log Audit Reminder — {open_cnt} Open Issue(s) ({p1_cnt} P1, {p2_cnt} P2)"
+    else:
+        header_text = "✅ Log Audit Clean — 0 Open Errors"
+
+    blocks: List[dict] = [
+        {
+            "type": "header",
+            "text": {"type": "plain_text", "text": header_text[:150], "emoji": True},
+        },
+        {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": (
+                    f"*Audit Window:* `{res.get('lines_scanned', 0)}` lines scanned | "
+                    f"*Open Total:* `{open_cnt}` (`P1`: {p1_cnt}, `P2`: {p2_cnt}, `P3`: {p3_cnt})"
+                ),
+            },
+        },
+        {"type": "divider"},
+    ]
+
+    display_list: List[dict] = []
+    seen_ids = set()
+    for item in new_bugs + reopened_bugs + open_p12:
+        bid = str(item.get("id") or "")
+        if bid and bid not in seen_ids:
+            seen_ids.add(bid)
+            display_list.append(item)
+
+    if not display_list:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"All tracked errors are resolved cleanly.\n<{bugs_url}|🐞 Open Quality & Bugs View>",
+                },
+            }
+        )
+    else:
+        sev_icon = {"P1": "🔴", "P2": "🟠", "P3": "🟡"}
+        for b in display_list[:5]:
+            sev = str(b.get("severity") or "P3")
+            icon = sev_icon.get(sev, "🟡")
+            bid = _slack_escape(str(b.get("id") or ""))
+            title = _slack_escape(str(b.get("title") or ""))
+            comp = _slack_escape(str(b.get("component") or ""))
+            occ = int(b.get("occurrences") or 1)
+            fname = _slack_escape(str(b.get("filename") or f"{bid}.md"))
+            triage_raw = (b.get("ai_triage") or "").strip().replace("**", "*").splitlines()
+            triage_preview = _slack_escape(" | ".join(ln.strip("- ") for ln in triage_raw[:2] if ln.strip()))[:280]
+            line_parts = [
+                f"{icon} *[{sev}] `{bid}` — {title}*",
+                f"Component: `{comp}` | Hits: `{occ}` | File: `bugs/{fname}`",
+            ]
+            if triage_preview:
+                line_parts.append(f">{triage_preview}")
+            blocks.append(
+                {
+                    "type": "section",
+                    "text": {"type": "mrkdwn", "text": "\n".join(line_parts)[:2900]},
+                }
+            )
+
+    now_str = datetime.datetime.now(datetime.timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    blocks.append(
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": f"Audited {now_str} | Schedule: 08:00 & 18:00 daily | <{bugs_url}|🖥️ Review & Triage Bugs>",
+                }
+            ],
+        }
+    )
+
+    return post_to_slack_webhook({"text": header_text, "blocks": blocks})
