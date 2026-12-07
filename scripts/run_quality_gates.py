@@ -112,6 +112,16 @@ def _gate_syntax() -> dict:
     elif html_path.exists():
         details.append("Skipped JS check (node binary not found)")
 
+    # 2b. Standalone Node helper script syntax check (scripts/browser_scout.js)
+    bs_path = ROOT_DIR / "scripts" / "browser_scout.js"
+    if bs_path.exists() and node_bin:
+        proc = subprocess.run([node_bin, "--check", str(bs_path)], capture_output=True, text=True, timeout=15)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "JS syntax check failed").strip().splitlines()[:4]
+            errors.append("scripts/browser_scout.js: " + " | ".join(err))
+        else:
+            details.append("Verified scripts/browser_scout.js (node --check)")
+
     # 3. Shell script syntax check
     sh_path = ROOT_DIR / "scripts" / "service.sh"
     shell_bin = _find_binary("zsh", ("/bin/zsh",)) or _find_binary("bash", ("/bin/bash",))

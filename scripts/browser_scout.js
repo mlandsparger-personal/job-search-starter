@@ -1,0 +1,788 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Automated Headless Browser Scout (`scripts/browser_scout.js`).
+ *
+ * Launches a single Playwright headless Chromium/Chrome session to gather
+ * fresh job leads concurrently from public job search pages that do not
+ * require bypassing CAPTCHAs or login walls:
+ *   - TheLadders ($100K+) (emits leads flagged require_direct_ats=true)
+ *   - ZipRecruiter
+ *   - BuiltIn Remote
+ *   - SimplyHired
+ *   - Hiring.cafe (search cards only, flagged require_direct_ats=true)
+ *
+ * Ethical & Safety Guarantees:
+ *   - Never clicks through, waits out, solves, or bypasses CAPTCHAs,
+ *     Cloudflare Turnstile challenges, or login/authwalls.
+ *   - Any gated/403/999 response immediately skips that board cleanly and
+ *     records `status: "gated_skipped"`.
+ *   - Strictly closes browser/context before exiting under a hard deadline.
+ */
+
+const fs = require('fs');
+
+function loadPlaywright() {
+  try {
+    return require('playwright');
+  } catch (_) {
+    try {
+      return require('@playwright/test');
+    } catch (_2) {
+      return null;
+    }
+  }
+}
+
+const DEFAULT_QUERIES = [
+  'Site Reliability Engineer',
+  'Quality Engineering Lead',
+  'Solutions Engineer Implementation',
+];
+
+const DEFAULT_BOARDS = [
+  'ladders',
+  'ziprecruiter',
+  'builtin',
+  'simplyhired',
+  'hiringcafe',
+];
+
+const USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function parseArgs(argv) {
+  const opts = {
+    queries: [...DEFAULT_QUERIES],
+    boards: [...DEFAULT_BOARDS],
+    maxPerBoard: 18,
+    deadlineMs: 42000,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--queries-json' && argv[i + 1]) {
+      try {
+        const parsed = JSON.parse(argv[i + 1]);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.map((q) => String(q || '').trim()).filter(Boolean);
+          if (clean.length) opts.queries = clean.slice(0, 4);
+        }
+      } catch (_) {}
+      i += 1;
+    } else if (arg === '--query' && argv[i + 1]) {
+      const q = String(argv[i + 1] || '').trim();
+      if (q) opts.queries = [q];
+      i += 1;
+    } else if (arg === '--boards' && argv[i + 1]) {
+      const b = String(argv[i + 1] || '')
+        .split(',')
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean);
+      if (b.length) opts.boards = b;
+      i += 1;
+    } else if (arg === '--max-per-board' && argv[i + 1]) {
+      const n = parseInt(argv[i + 1], 10);
+      if (Number.isFinite(n) && n > 0) opts.maxPerBoard = Math.min(n, 40);
+      i += 1;
+    } else if (arg === '--deadline-ms' && argv[i + 1]) {
+      const ms = parseInt(argv[i + 1], 10);
+      if (Number.isFinite(ms) && ms >= 5000) opts.deadlineMs = Math.min(ms, 90000);
+      i += 1;
+    }
+  }
+  return opts;
+}
+
+function normalizeSalaryK(text) {
+  if (!text) return '';
+  const mRange = String(text).match(/\$?\s*(\d{2,3})\s*[kK]\s*[—–-]\s*\$?\s*(\d{2,3})\s*[kK]/);
+  if (mRange) {
+    const lo = parseInt(mRange[1], 10) * 1000;
+    const hi = parseInt(mRange[2], 10) * 1000;
+    if (lo >= 30000 && hi >= lo && hi <= 999000) {
+      return `$${lo.toLocaleString('en-US')} - $${hi.toLocaleString('en-US')}`;
+    }
+  }
+  const mSingle = String(text).match(/\$(\d{2,3})\s*[kK](?:\s*\/\s*yr|\b)/);
+  if (mSingle) {
+    const val = parseInt(mSingle[1], 10) * 1000;
+    if (val >= 30000 && val <= 999000) {
+      return `$${val.toLocaleString('en-US')}`;
+    }
+  }
+  const mHourly = String(text).match(/\$\d+(?:\.\d{1,2})?\s*[-–]\s*\$\d+(?:\.\d{1,2})?\s*\/\s*hr/i);
+  if (mHourly) return mHourly[0];
+  return '';
+}
+
+function extractLaddersCompany(url, title, location) {
+  try {
+    const path = new URL(url).pathname || '';
+    const m = path.match(/\/job\/([^/?#]+)/i);
+    if (!m) return '';
+    let slug = m[1].replace(/_\d+$/, '').toLowerCase();
+    slug = slug.replace(/(?:-(?:virtual-travel|work-from-home|united-states|remote))+(?:-in-[a-z0-9-]+)?$/i, '');
+
+    if (location) {
+      const locSlug = String(location)
+        .toLowerCase()
+        .replace(/\bremote\b/g, ' ')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (locSlug && slug.endsWith('-' + locSlug)) {
+        slug = slug.slice(0, -(locSlug.length + 1));
+      }
+      for (const piece of String(location).split(/[,|·]+/)) {
+        const pSlug = piece
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        if (pSlug && pSlug.length >= 2 && slug.endsWith('-' + pSlug)) {
+          slug = slug.slice(0, -(pSlug.length + 1));
+        }
+      }
+    }
+
+    const titleSlug = String(title || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (titleSlug && slug.startsWith(titleSlug + '-')) {
+      slug = slug.slice(titleSlug.length + 1);
+    } else if (titleSlug) {
+      const sToks = slug.split('-').filter(Boolean);
+      const tToks = titleSlug.split('-').filter(Boolean);
+      let idx = 0;
+      while (idx < tToks.length && idx < sToks.length && sToks[idx] === tToks[idx]) {
+        idx += 1;
+      }
+      if (idx > 0 && idx < sToks.length) {
+        slug = sToks.slice(idx).join('-');
+      }
+    }
+
+    slug = slug.replace(/^(?:i{1,3}|iv|sre|remote)-+/, '').replace(/^-+|-+$/g, '');
+    if (!slug || slug.length < 2) return '';
+    return slug
+      .split('-')
+      .filter(Boolean)
+      .map((w) => (w.length <= 3 && /^(llc|inc|ai|io|us|ecs)$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+      .join(' ');
+  } catch (_) {
+    return '';
+  }
+}
+
+async function detectPageGate(page, response) {
+  const status = response ? response.status() : 0;
+  const finalUrl = page.url() || '';
+  if (status === 403 || status === 429 || status === 999) {
+    return `http_${status}`;
+  }
+  if (/\/(?:authwall|challenge|captcha|cdn-cgi\/challenge)/i.test(finalUrl)) {
+    return 'url_gate';
+  }
+  const probe = await page.evaluate(() => {
+    const title = (document.title || '').toLowerCase();
+    const bodyText = (document.body ? document.body.innerText : '') || '';
+    const low = bodyText.slice(0, 2000).toLowerCase();
+    const hasChallengeDom = Boolean(
+      document.querySelector('iframe[src*="turnstile"], iframe[src*="captcha"], iframe[src*="hcaptcha"], #challenge-running, #cf-challenge-running')
+    );
+    return { title, low, textLen: bodyText.trim().length, hasChallengeDom };
+  });
+  if (probe.hasChallengeDom) return 'challenge_dom';
+  const hay = `${probe.title} ${probe.low}`;
+  if (hay.includes('just a moment')) return 'cloudflare_just_a_moment';
+  if (hay.includes('additional verification required')) return 'cloudflare_verification';
+  if (hay.includes('verify you are human')) return 'human_verification';
+  if (hay.includes('attention required')) return 'cloudflare_attention';
+  if (hay.includes('access denied')) return 'access_denied';
+  if (hay.includes('captcha') && probe.textLen < 2500) return 'captcha_page';
+  if (probe.low.includes('sign in') && probe.low.includes('join now') && probe.textLen < 700) {
+    return 'login_wall';
+  }
+  return '';
+}
+
+async function waitForSelectorSafe(page, selector, timeoutMs) {
+  try {
+    await page.waitForSelector(selector, { timeout: timeoutMs });
+  } catch (_) {}
+}
+
+async function extractLadders(page) {
+  await waitForSelectorSafe(page, 'a[href*="/job/"]', 4500);
+  await page.waitForTimeout(800);
+  const raw = await page.evaluate(() => {
+    const out = [];
+    const seen = new Set();
+    for (const a of document.querySelectorAll('a[href*="/job/"]')) {
+      const title = (a.innerText || '').trim();
+      const href = (a.href || '').split('?')[0];
+      if (!title || title.length < 4 || !href || seen.has(href)) continue;
+      seen.add(href);
+      let card = a;
+      for (let i = 0; i < 6 && card.parentElement; i += 1) {
+        const parent = card.parentElement;
+        if (parent.querySelectorAll('a[href*="/job/"]').length > 1) break;
+        card = parent;
+        if ((card.innerText || '').length > 140) break;
+      }
+      const lines = ((card ? card.innerText : '') || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 12);
+      out.push({ title, url: href, lines });
+      if (out.length >= 25) break;
+    }
+    return out;
+  });
+
+  return raw.map((item) => {
+    const lines = item.lines || [];
+    const salLine = lines.find((l) => /\$\d{2,3}K/i.test(l)) || '';
+    const locLine =
+      lines.find((l) => /\bremote\b|\bvirtual\b/i.test(l) && l !== item.title) ||
+      lines.find((l) => /,\s*[A-Z]{2}\b/.test(l)) ||
+      'Remote';
+    const posted = lines.find((l) => /^(?:today|yesterday|\d+\s*(?:d|day|days|hr|hours?|wk|weeks?)\s*ago)$/i.test(l)) || '';
+    const snipLines = lines.filter(
+      (l) => l !== item.title && l !== salLine && l !== locLine && l !== posted && l.length > 25
+    );
+    const normLoc = /^remote$/i.test(locLine)
+      ? 'Remote (United States)'
+      : /remote in\s+(.+)/i.test(locLine)
+      ? `Remote (${locLine.replace(/^.*remote in\s+/i, '').trim()})`
+      : locLine;
+    const company = extractLaddersCompany(item.url, item.title, locLine);
+    return {
+      board: 'ladders',
+      board_label: 'Ladders ($100K+)',
+      require_direct_ats: true,
+      company,
+      company_domain: '',
+      title: item.title,
+      location: normLoc,
+      salary: normalizeSalaryK(salLine),
+      posted_at: posted,
+      snippet: snipLines.join(' ').slice(0, 800),
+      url: item.url,
+    };
+  });
+}
+
+async function extractHiringCafe(page) {
+  await waitForSelectorSafe(page, 'a[href*="/job/"]', 5000);
+  await page.waitForTimeout(1000);
+  const raw = await page.evaluate(() => {
+    const out = [];
+    const seen = new Set();
+    for (const a of document.querySelectorAll('a[href*="/job/"]')) {
+      const jobHref = a.href || '';
+      if (!jobHref || seen.has(jobHref)) continue;
+      seen.add(jobHref);
+      let card = a;
+      for (let i = 0; i < 8 && card.parentElement; i += 1) {
+        const parent = card.parentElement;
+        const jobLinks = parent.querySelectorAll('a[href*="/job/"]').length;
+        if (jobLinks > 1) break;
+        card = parent;
+        if ((card.innerText || '').length > 220) break;
+      }
+      const orgLink = card ? card.querySelector('a[href*="/org/"]') : null;
+      let domain = '';
+      if (orgLink && orgLink.href) {
+        const m = orgLink.href.match(/\/org\/([^/?#]+)/i);
+        if (m) domain = decodeURIComponent(m[1]).toLowerCase();
+      }
+      const lines = ((card ? card.innerText : '') || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 14);
+      out.push({ domain, lines });
+      if (out.length >= 25) break;
+    }
+    return out;
+  });
+
+  const jobs = [];
+  for (const item of raw) {
+    const lines = item.lines || [];
+    const title = lines.find(
+      (l) =>
+        l.length >= 5 &&
+        !/^(?:\d+(?:mo|w|d|h)|remote|hybrid|onsite|full time|part time|contract|job posting|view all|see how many)/i.test(l) &&
+        !/^\$\d/.test(l) &&
+        !/^\d+\+?\s*yoe/i.test(l)
+    );
+    if (!title) continue;
+
+    let company = '';
+    const descLine = lines.find((l) => {
+      if (l === title || /^\d+\+?\s*yoe/i.test(l)) return false;
+      return /^[A-Za-z0-9.&'’ -]{2,65}?(?:(?:NASDAQ|NYSE|TSX|LSE)\s*:\s*[A-Z0-9.-]+)?\s*:\s+\S/.test(l);
+    });
+    if (descLine) {
+      const colonIdx = descLine.indexOf(': ');
+      if (colonIdx > 1) {
+        let candidate = descLine.slice(0, colonIdx).trim();
+        candidate = candidate.replace(/(?:NASDAQ|NYSE|TSX|LSE)\s*:\s*[A-Z0-9.-]+\s*$/i, '').trim();
+        candidate = candidate.replace(/(?:NASDAQ|NYSE|TSX|LSE)\s*$/i, '').trim();
+        if (candidate && candidate.length <= 60) company = candidate;
+      }
+    }
+    if (!company && item.domain) {
+      const stem = item.domain.split('.')[0] || '';
+      if (stem.length >= 2) {
+        company = stem[0].toUpperCase() + stem.slice(1);
+      }
+    }
+    if (!company) continue;
+
+    const salLine = lines.find((l) => /\$\d{2,3}\s*k/i.test(l)) || '';
+    const hasRemote = lines.some((l) => /\bremote\b/i.test(l));
+    const geoLine =
+      lines.find(
+        (l) =>
+          l !== title &&
+          !/^\d+(?:mo|w|d|h)$/i.test(l) &&
+          !/^\$/.test(l) &&
+          !/^(?:remote|hybrid|onsite|full time|part time|contract|job posting|view all|see how many)/i.test(l) &&
+          !l.includes(': ') &&
+          (/\b(?:united states|usa|us)\b/i.test(l) || /,\s*[A-Z][a-z]+/.test(l))
+      ) || 'United States';
+    const location = hasRemote
+      ? /remote/i.test(geoLine)
+        ? geoLine
+        : `Remote (${geoLine})`
+      : geoLine;
+    const snippet = lines
+      .filter((l) => l !== title && !/^(?:job posting|view all|see how many)/i.test(l))
+      .join(' | ')
+      .slice(0, 800);
+
+    jobs.push({
+      board: 'hiringcafe',
+      board_label: 'Hiring.cafe',
+      require_direct_ats: true,
+      company,
+      company_domain: item.domain || '',
+      title,
+      location,
+      salary: normalizeSalaryK(salLine),
+      posted_at: lines.find((l) => /^\d+(?:mo|w|d|h)$/i.test(l)) || '',
+      snippet,
+      url: '', // Intentionally blank: Hiring.cafe detail pages are gated; resolve Direct ATS only.
+    });
+  }
+  return jobs;
+}
+
+async function extractZipRecruiter(page) {
+  await waitForSelectorSafe(page, 'article[data-testid^="job-card-"]', 4500);
+  await page.waitForTimeout(800);
+  const raw = await page.evaluate(() => {
+    const out = [];
+    for (const art of document.querySelectorAll('article[data-testid^="job-card-"]')) {
+      const tid = art.getAttribute('data-testid') || '';
+      const jobKey = tid.replace(/^job-card-/, '');
+      const hEl = art.querySelector('h2, h3');
+      const compEl = art.querySelector('a[data-testid="job-card-company"], a[href*="/co/"]');
+      const title = (hEl ? hEl.innerText : '').trim();
+      const company = (compEl ? compEl.innerText : '').trim();
+      if (!title || !company) continue;
+      const lines = (art.innerText || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 10);
+      out.push({ jobKey, title, company, lines });
+      if (out.length >= 25) break;
+    }
+    return out;
+  });
+
+  return raw.map((item) => {
+    const lines = item.lines || [];
+    const locLine =
+      lines.find(
+        (l) =>
+          l !== item.title &&
+          l !== item.company &&
+          (/·\s*(?:remote|on-site|hybrid)/i.test(l) || /,\s*[A-Z]{2}\b/.test(l))
+      ) || 'Remote';
+    const salLine = lines.find((l) => l !== item.title && /\$\d/.test(l)) || '';
+    const snippet = lines.filter((l) => l !== item.title && l !== item.company).join(' · ').slice(0, 600);
+    const searchUrl =
+      'https://www.ziprecruiter.com/jobs-search?search=' +
+      encodeURIComponent(`${item.title} ${item.company}`) +
+      '&location=Remote' +
+      (item.jobKey ? `&lvk=${encodeURIComponent(item.jobKey)}` : '');
+    return {
+      board: 'ziprecruiter',
+      board_label: 'ZipRecruiter',
+      require_direct_ats: false,
+      company: item.company,
+      company_domain: '',
+      title: item.title,
+      location: locLine,
+      salary: normalizeSalaryK(salLine),
+      posted_at: '',
+      snippet,
+      url: searchUrl,
+    };
+  });
+}
+
+async function extractBuiltIn(page) {
+  await waitForSelectorSafe(page, '[data-id="job-card"]', 4500);
+  await page.waitForTimeout(800);
+  const raw = await page.evaluate(() => {
+    const out = [];
+    for (const c of document.querySelectorAll('[data-id="job-card"]')) {
+      const titleEl = c.querySelector('[data-id="job-card-title"], a[href*="/job/"]');
+      const compEl = c.querySelector('[data-id="company-title"], a[href*="/company/"]');
+      const title = (titleEl ? titleEl.innerText : '').trim();
+      const url = titleEl ? titleEl.href || '' : '';
+      const lines = (c.innerText || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 12);
+      const company = ((compEl ? compEl.innerText : '') || (lines[0] && lines[0] !== title ? lines[0] : '')).trim();
+      if (!title || !company || !url) continue;
+      out.push({ title, company, url, lines });
+      if (out.length >= 25) break;
+    }
+    return out;
+  });
+
+  return raw.map((item) => {
+    const lines = item.lines || [];
+    const salLine = lines.find((l) => /\d{2,3}\s*K/i.test(l)) || '';
+    const geoLine = lines.find((l) => /,\s*[A-Z]{2}\b|,\s*USA\b/i.test(l) && l !== item.title) || '';
+    const isRemote = lines.some((l) => /\bremote\b/i.test(l));
+    const location = isRemote
+      ? geoLine
+        ? `Remote (${geoLine})`
+        : 'Remote (United States)'
+      : geoLine || 'United States';
+    const posted = lines.find((l) => /\b\d+\s+days?\s+ago\b|\btoday\b|\byesterday\b/i.test(l)) || '';
+    return {
+      board: 'builtin',
+      board_label: 'BuiltIn',
+      require_direct_ats: false,
+      company: item.company,
+      company_domain: '',
+      title: item.title,
+      location,
+      salary: normalizeSalaryK(salLine),
+      posted_at: posted,
+      snippet: lines.filter((l) => l !== item.title && l !== item.company).join(' · ').slice(0, 700),
+      url: item.url.split('?')[0],
+    };
+  });
+}
+
+async function extractSimplyHired(page) {
+  await waitForSelectorSafe(page, 'h2 a[href*="/job/"], #__NEXT_DATA__', 4500);
+  await page.waitForTimeout(800);
+  const raw = await page.evaluate(() => {
+    const results = [];
+    const seen = new Set();
+
+    // Try structured Next.js payload first if populated
+    const nd = document.getElementById('__NEXT_DATA__');
+    if (nd) {
+      try {
+        const data = JSON.parse(nd.textContent || '{}');
+        const arr = data?.props?.pageProps?.jobs;
+        if (Array.isArray(arr) && arr.length) {
+          for (const j of arr.slice(0, 25)) {
+            const key = String(j.jobKey || j.id || '').trim();
+            const title = String(j.title || '').trim();
+            const company = String(j.company || j.companyName || '').trim();
+            const url = key ? `https://www.simplyhired.com/job/${encodeURIComponent(key)}` : '';
+            if (!title || !company || !url || seen.has(url)) continue;
+            seen.add(url);
+            results.push({
+              title,
+              company,
+              location: String(j.location || j.formattedLocation || 'Remote').trim(),
+              salary: String(j.salary || j.salaryText || '').trim(),
+              posted_at: String(j.relativeTime || j.date || '').trim(),
+              snippet: String(j.snippet || '').trim(),
+              url,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (results.length) return { mode: 'next_data', items: results };
+
+    // Reliable DOM card extraction fallback
+    for (const h2 of document.querySelectorAll('h2')) {
+      const a = h2.querySelector('a[href*="/job/"]');
+      if (!a) continue;
+      const title = (a.innerText || '').trim();
+      const url = (a.href || '').split('?')[0];
+      if (!title || !url || seen.has(url)) continue;
+      seen.add(url);
+      let card = h2;
+      for (let i = 0; i < 5 && card.parentElement; i += 1) {
+        card = card.parentElement;
+        if (card.tagName === 'LI' || card.tagName === 'ARTICLE') break;
+      }
+      const lines = ((card ? card.innerText : '') || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 12);
+      const compLocLine = lines.find((l) => l !== title && /—|\u00a0-|\s-\s/.test(l)) || lines[1] || '';
+      const splitParts = compLocLine.split(/\u00a0?—|\s+-\s+/);
+      const company = (splitParts[0] || '').replace(/\u00a0/g, ' ').trim();
+      const location = (splitParts.slice(1).join(' - ') || 'Remote').replace(/\u00a0/g, ' ').trim();
+      if (!company) continue;
+      const salLine = lines.find((l) => /\$\d/.test(l)) || '';
+      const posted = lines.find((l) => /^\d+[hdwm]$/i.test(l) || /ago$/i.test(l)) || '';
+      results.push({
+        title,
+        company,
+        location,
+        salary: salLine,
+        posted_at: posted,
+        snippet: lines.filter((l) => l !== title && l !== compLocLine).join(' · ').slice(0, 700),
+        url,
+      });
+      if (results.length >= 25) break;
+    }
+    return { mode: 'dom', items: results };
+  });
+
+  return (raw.items || []).map((item) => ({
+    board: 'simplyhired',
+    board_label: 'SimplyHired',
+    require_direct_ats: false,
+    company: item.company,
+    company_domain: '',
+    title: item.title,
+    location: item.location || 'Remote',
+    salary: normalizeSalaryK(item.salary) || item.salary || '',
+    posted_at: item.posted_at || '',
+    snippet: item.snippet || '',
+    url: item.url,
+  }));
+}
+
+const BOARD_SPECS = {
+  ladders: {
+    buildUrl: (q) =>
+      `https://www.theladders.com/jobs/searchresults-jobs?keywords=${encodeURIComponent(q)}&remoteFlags=Remote&daysPublished=14`,
+    extract: extractLadders,
+  },
+  hiringcafe: {
+    buildUrl: (q) =>
+      `https://hiringcafe.com/classic?searchState=${encodeURIComponent(JSON.stringify({ searchQuery: q, workplaceTypes: ['Remote'] }))}`,
+    extract: extractHiringCafe,
+  },
+  ziprecruiter: {
+    buildUrl: (q) =>
+      `https://www.ziprecruiter.com/jobs-search?search=${encodeURIComponent(q)}&location=Remote`,
+    extract: extractZipRecruiter,
+  },
+  builtin: {
+    buildUrl: (q) =>
+      `https://builtin.com/jobs/remote?search=${encodeURIComponent(q)}`,
+    extract: extractBuiltIn,
+  },
+  simplyhired: {
+    buildUrl: (q) =>
+      `https://www.simplyhired.com/search?q=${encodeURIComponent(q)}&l=Remote`,
+    extract: extractSimplyHired,
+  },
+};
+
+async function scanSingleBoard(context, boardName, queries, maxPerBoard, deadlineAt) {
+  const spec = BOARD_SPECS[boardName];
+  if (!spec) {
+    return { stats: { status: 'unknown_board', count: 0 }, jobs: [] };
+  }
+
+  const page = await context.newPage();
+  const collected = [];
+  const seen = new Set();
+  const stat = { status: 'ok', queries_run: 0, count: 0 };
+  const perQueryCap = Math.max(4, Math.ceil(maxPerBoard / Math.max(1, queries.length)));
+
+  try {
+    for (let qi = 0; qi < queries.length; qi += 1) {
+      if (Date.now() > deadlineAt - 2500 || collected.length >= maxPerBoard) break;
+      const q = queries[qi];
+      if (qi > 0) await page.waitForTimeout(400);
+
+      const url = spec.buildUrl(q);
+      const remaining = Math.max(4000, Math.min(12000, deadlineAt - Date.now() - 1000));
+      let resp = null;
+      try {
+        resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: remaining });
+      } catch (navErr) {
+        if (qi === 0 && collected.length === 0) {
+          stat.status = 'timeout';
+          stat.error = String(navErr && navErr.message ? navErr.message : navErr).slice(0, 120);
+        }
+        continue;
+      }
+      stat.queries_run += 1;
+
+      const gate = await detectPageGate(page, resp);
+      if (gate) {
+        stat.status = 'gated_skipped';
+        stat.reason = gate;
+        break; // Ethical stop: never solve, wait out, or bypass challenges.
+      }
+
+      const items = await spec.extract(page);
+      let addedThisQuery = 0;
+      for (const item of items) {
+        const key = `${(item.company || '').toLowerCase()}::${(item.title || '').toLowerCase()}`;
+        if (!item.title || seen.has(key)) continue;
+        seen.add(key);
+        collected.push(item);
+        addedThisQuery += 1;
+        if (addedThisQuery >= perQueryCap || collected.length >= maxPerBoard) break;
+      }
+    }
+  } catch (err) {
+    if (collected.length === 0 && stat.status === 'ok') {
+      stat.status = 'error';
+      stat.error = String(err && err.message ? err.message : err).slice(0, 120);
+    }
+  } finally {
+    try {
+      await page.close();
+    } catch (_) {}
+  }
+
+  stat.count = collected.length;
+  return { stats: stat, jobs: collected };
+}
+
+async function main() {
+  const startedAt = Date.now();
+  const opts = parseArgs(process.argv.slice(2));
+  const pw = loadPlaywright();
+  if (!pw || !pw.chromium) {
+    process.stdout.write(
+      JSON.stringify({ ok: false, reason: 'playwright_not_installed', boards: {}, jobs: [] }) + '\n'
+    );
+    return;
+  }
+
+  const hasLocalChrome =
+    process.platform === 'darwin' &&
+    fs.existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+
+  let browser = null;
+  const boardStats = {};
+  const allJobs = [];
+  const globalSeen = new Set();
+
+  try {
+    browser = await pw.chromium.launch({
+      headless: true,
+      ...(hasLocalChrome ? { channel: 'chrome' } : {}),
+    });
+    const context = await browser.newContext({
+      userAgent: USER_AGENT,
+      viewport: { width: 1280, height: 900 },
+    });
+    await context.route('**/*', (route) => {
+      const rtype = route.request().resourceType();
+      if (rtype === 'image' || rtype === 'media' || rtype === 'font') {
+        return route.abort();
+      }
+      return route.continue();
+    });
+
+    const deadlineAt = startedAt + opts.deadlineMs;
+    const tasks = opts.boards.map((b) =>
+      scanSingleBoard(context, b, opts.queries, opts.maxPerBoard, deadlineAt).then((res) => ({
+        board: b,
+        res,
+      }))
+    );
+
+    let deadlineTimer = null;
+    const results = await Promise.race([
+      Promise.all(tasks),
+      new Promise((resolve) => {
+        deadlineTimer = setTimeout(() => resolve([]), Math.max(3000, opts.deadlineMs));
+        if (typeof deadlineTimer.unref === 'function') deadlineTimer.unref();
+      }),
+    ]);
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+
+    for (const entry of results) {
+      boardStats[entry.board] = entry.res.stats;
+      for (const job of entry.res.jobs) {
+        const gKey = `${job.board}::${(job.company || '').toLowerCase()}::${(job.title || '').toLowerCase()}`;
+        if (globalSeen.has(gKey)) continue;
+        globalSeen.add(gKey);
+        allJobs.push(job);
+      }
+    }
+
+    process.stdout.write(
+      JSON.stringify({
+        ok: true,
+        duration_sec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+        queries: opts.queries,
+        boards: boardStats,
+        jobs: allJobs,
+      }) + '\n'
+    );
+  } catch (err) {
+    process.stdout.write(
+      JSON.stringify({
+        ok: false,
+        reason: 'browser_launch_failed',
+        error: String(err && err.message ? err.message : err).slice(0, 180),
+        duration_sec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+        boards: boardStats,
+        jobs: allJobs,
+      }) + '\n'
+    );
+  } finally {
+    if (browser) {
+      let closeTimer = null;
+      await Promise.race([
+        browser.close().catch(() => {}),
+        new Promise((resolve) => {
+          closeTimer = setTimeout(resolve, 2500);
+          if (typeof closeTimer.unref === 'function') closeTimer.unref();
+        }),
+      ]);
+      if (closeTimer) clearTimeout(closeTimer);
+    }
+  }
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((err) => {
+  process.stdout.write(
+    JSON.stringify({
+      ok: false,
+      reason: 'fatal',
+      error: String(err && err.message ? err.message : err).slice(0, 180),
+      boards: {},
+      jobs: [],
+    }) + '\n'
+  );
+  process.exit(0);
+});

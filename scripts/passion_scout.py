@@ -48,6 +48,7 @@ from job_discovery import (  # noqa: E402
     RELEVANCE_TERMS,
     _clean_company_name,
     _extract_salary_amounts,
+    _fetch_browser_scout_jobs,
     _fetch_himalayas_jobs,
     _fetch_hn_whoishiring_jobs,
     _fetch_jobicy_jobs,
@@ -1727,19 +1728,22 @@ def agent_harvest_interest_web(
     domain_filter: str = "",
     custom_query: str = "",
     track_filter: str = "",
+    include_browser_scout: bool = True,
+    include_open_boards: bool = True,
 ) -> Tuple[List[dict], dict]:
     """
     Agent 2: Concurrently search expanded LinkedIn Guest queries (unified polite session
     to prevent 429 bursts), Direct-ATS Lead Radar (WWR public RSS -> free employer ATS
-    links only), HN Who's Hiring, Himalayas, Working Nomads, Remotive, RemoteOK, Jobicy,
-    and Ladders Gmail alerts, tagging results by matching passion domain.
+    links only), Headless Browser Scout (TheLadders, ZipRecruiter, BuiltIn, SimplyHired,
+    Hiring.cafe -> Direct ATS), HN Who's Hiring, Himalayas, Working Nomads, Remotive,
+    RemoteOK, Jobicy, and Ladders Gmail alerts, tagging results by matching passion domain.
     """
     norm_track = _normalize_track_id(track_filter)
     dom_map = _domain_lookup(profile)
     enabled_domains = list(dom_map.values())
 
     domain_li_queries: List[Tuple[str, str, str]] = []
-    if not custom_query:
+    if not custom_query and include_open_boards:
         if domain_filter and domain_filter in dom_map:
             top_kws = [
                 str(k).strip()
@@ -1770,19 +1774,23 @@ def agent_harvest_interest_web(
                     )
 
     tasks: List[Tuple[str, object]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
-        tasks.append((
-            "linkedin_expanded",
-            pool.submit(_fetch_linkedin_guest_jobs, custom_query, norm_track, domain_li_queries),
-        ))
-        tasks.append(("lead_radar_direct_ats", pool.submit(_fetch_wwr_direct_ats_leads, custom_query)))
-        tasks.append(("hn_whoishiring", pool.submit(_fetch_hn_whoishiring_jobs, custom_query)))
-        tasks.append(("himalayas", pool.submit(_fetch_himalayas_jobs, custom_query)))
-        tasks.append(("workingnomads", pool.submit(_fetch_workingnomads_jobs, custom_query)))
-        tasks.append(("remotive", pool.submit(_fetch_remotive_jobs, custom_query)))
-        tasks.append(("remoteok", pool.submit(_fetch_remoteok_jobs, custom_query)))
-        tasks.append(("jobicy", pool.submit(_fetch_jobicy_jobs, custom_query)))
-        tasks.append(("ladders", pool.submit(_fetch_ladders_from_gmail, custom_query)))
+    fut_bs = None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=11) as pool:
+        if include_open_boards:
+            tasks.append((
+                "linkedin_expanded",
+                pool.submit(_fetch_linkedin_guest_jobs, custom_query, norm_track, domain_li_queries),
+            ))
+            tasks.append(("lead_radar_direct_ats", pool.submit(_fetch_wwr_direct_ats_leads, custom_query)))
+            tasks.append(("hn_whoishiring", pool.submit(_fetch_hn_whoishiring_jobs, custom_query)))
+            tasks.append(("himalayas", pool.submit(_fetch_himalayas_jobs, custom_query)))
+            tasks.append(("workingnomads", pool.submit(_fetch_workingnomads_jobs, custom_query)))
+            tasks.append(("remotive", pool.submit(_fetch_remotive_jobs, custom_query)))
+            tasks.append(("remoteok", pool.submit(_fetch_remoteok_jobs, custom_query)))
+            tasks.append(("jobicy", pool.submit(_fetch_jobicy_jobs, custom_query)))
+            tasks.append(("ladders", pool.submit(_fetch_ladders_from_gmail, custom_query)))
+        if include_browser_scout:
+            fut_bs = pool.submit(_fetch_browser_scout_jobs, custom_query, None)
 
         source_counts: Dict[str, int] = {}
         raw_web: List[dict] = []
@@ -1794,7 +1802,18 @@ def agent_harvest_interest_web(
             except Exception:
                 source_counts[label] = 0
 
-    raw_web = _upgrade_jobs_to_direct_ats(raw_web, max_probes=8)
+        browser_scout_stats: dict = {"enabled": False, "skipped": True, "reason": "disabled_by_option"}
+        if fut_bs is not None:
+            try:
+                bs_jobs, browser_scout_stats = fut_bs.result()
+                bs_jobs = bs_jobs or []
+                source_counts["browser_scout"] = len(bs_jobs)
+                raw_web.extend(bs_jobs)
+            except Exception as exc:
+                source_counts["browser_scout"] = 0
+                browser_scout_stats = {"enabled": False, "skipped": True, "reason": str(exc)[:120]}
+
+    raw_web = _upgrade_jobs_to_direct_ats(raw_web, max_probes=12)
 
     tagged: List[dict] = []
     for j in raw_web:
@@ -1818,6 +1837,7 @@ def agent_harvest_interest_web(
     stats = {
         "agent": "interest_web",
         "sources": source_counts,
+        "browser_scout": browser_scout_stats,
         "raw_jobs": len(raw_web),
         "matched_jobs": len(tagged),
     }
@@ -2526,6 +2546,7 @@ def run_passion_scout(
     track_filter: str = "",
     domain_filter: str = "",
     include_open_boards: bool = True,
+    include_browser_scout: bool = True,
     enrich_ai: bool = True,
     wait_if_busy: bool = False,
 ) -> dict:
@@ -2560,8 +2581,16 @@ def run_passion_scout(
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             fut_wl = pool.submit(agent_harvest_watchlist, profile, dom_filter, custom_query)
-            if include_open_boards:
-                fut_web = pool.submit(agent_harvest_interest_web, profile, dom_filter, custom_query, norm_track)
+            if include_open_boards or include_browser_scout:
+                fut_web = pool.submit(
+                    agent_harvest_interest_web,
+                    profile,
+                    dom_filter,
+                    custom_query,
+                    norm_track,
+                    include_browser_scout,
+                    include_open_boards,
+                )
             else:
                 fut_web = None
 
@@ -2592,9 +2621,11 @@ def run_passion_scout(
 
         duration_sec = round(time.monotonic() - t0, 2)
         watchlist_count = sum(1 for b in (profile.get("watchlist") or []) if b.get("enabled", True))
+        bs_stat = web_stats.get("browser_scout") or {}
         agent_stats = {
             "watchlist": wl_stats,
             "interest_web": web_stats,
+            "browser_scout": bs_stat,
             "scorer": {
                 "input_jobs": len(raw_jobs),
                 "scored_jobs": len(scored_jobs),
@@ -2624,6 +2655,7 @@ def run_passion_scout(
         print(
             f"[{ts}] [PassionScout Audit] boards={wl_stats.get('boards_queried', 0)} "
             f"failed={wl_stats.get('boards_failed', 0)} web_raw={web_stats.get('raw_jobs', 0)} "
+            f"browser={bs_stat.get('emitted', 0)}({bs_stat.get('direct_ats_resolved', 0)}ats) "
             f"scored={len(scored_jobs)} ai_ok={ai_stats.get('ai_generated', 0)}/{ai_stats.get('attempted', 0)} "
             f"fallback={ai_stats.get('fallback', 0)} duration={duration_sec}s",
             flush=True,

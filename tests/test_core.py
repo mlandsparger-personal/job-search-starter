@@ -9,6 +9,8 @@ Run:
 
 from __future__ import annotations
 
+import json
+import os
 import socket
 import sys
 import tempfile
@@ -29,11 +31,14 @@ from gmail_sync import (  # noqa: E402
 )
 from job_discovery import (  # noqa: E402
     _candidate_ats_slugs,
+    _extract_ladders_company_from_url,
+    _fetch_browser_scout_jobs,
     _fetch_himalayas_jobs,
     _fetch_hn_whoishiring_jobs,
     _fetch_linkedin_guest_jobs,
     _fetch_workingnomads_jobs,
     _fetch_wwr_direct_ats_leads,
+    _probe_company_ats_jobs,
     get_curated_board_launchers,
     resolve_direct_ats_job,
 )
@@ -878,6 +883,209 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertGreaterEqual(len(xray_launchers), 4)
         self.assertTrue(any("greenhouse.io" in (x.get("url") or "") for x in xray_launchers))
         self.assertTrue(any("hiring.cafe" in (x.get("url") or "") for x in xray_launchers))
+
+    def test_ladders_slug_ats_platforms_and_browser_scout(self) -> None:
+        # 1. Verify Ladders company slug extraction & glued suffix candidate generation
+        self.assertEqual(
+            _extract_ladders_company_from_url(
+                "https://www.theladders.com/job/sr-site-reliability-engineer-serve-robotics-virtual-travel_90195960",
+                "Sr. Site Reliability Engineer",
+                "Remote",
+            ),
+            "Serve Robotics",
+        )
+        self.assertEqual(
+            _extract_ladders_company_from_url(
+                "https://www.theladders.com/job/site-reliability-engineer-ii-akamaitechnologies-virtual-travel_90094407",
+                "Site Reliability Engineer II",
+                "Remote in Cambridge, MA",
+            ),
+            "Akamaitechnologies",
+        )
+        glued_slugs = _candidate_ats_slugs("Akamaitechnologies")
+        self.assertIn("akamai", glued_slugs)
+
+        # 2. Verify SmartRecruiters & BambooHR Direct-ATS probing (mocked _fetch_json)
+        sr_payload = {
+            "content": [
+                {
+                    "id": "sr-901",
+                    "name": "Staff Site Reliability Engineer",
+                    "releasedDate": "2026-12-05T10:00:00Z",
+                    "location": {"fullLocation": "Remote - US", "remote": True},
+                }
+            ]
+        }
+        bamboo_payload = {
+            "result": [
+                {
+                    "id": "88",
+                    "jobOpeningName": "Quality Engineering Lead",
+                    "isRemote": True,
+                    "location": {"city": "", "state": "", "country": "United States"},
+                }
+            ]
+        }
+        with mock.patch("job_discovery._fetch_json", return_value=sr_payload):
+            sr_jobs = _probe_company_ats_jobs("smartrecruiters", "VertexCloud")
+        self.assertIsNotNone(sr_jobs)
+        assert sr_jobs is not None
+        self.assertEqual(sr_jobs[0]["url"], "https://jobs.smartrecruiters.com/VertexCloud/sr-901")
+        self.assertTrue(sr_jobs[0]["is_remote"])
+
+        with mock.patch("job_discovery._fetch_json", return_value=bamboo_payload):
+            bamboo_jobs = _probe_company_ats_jobs("bamboohr", "alpineed")
+        self.assertIsNotNone(bamboo_jobs)
+        assert bamboo_jobs is not None
+        self.assertEqual(bamboo_jobs[0]["url"], "https://alpineed.bamboohr.com/careers/88")
+        self.assertTrue(bamboo_jobs[0]["is_remote"])
+
+        # 3. Verify kill switch env var short-circuits cleanly
+        with mock.patch.dict(os.environ, {"JOBSEARCH_DISABLE_BROWSER_SCOUT": "1"}):
+            disabled_jobs, disabled_stats = _fetch_browser_scout_jobs()
+        self.assertEqual(disabled_jobs, [])
+        self.assertFalse(disabled_stats["enabled"])
+
+        # 4. Verify end-to-end Browser Scout direct-ATS enforcement, location rejection & fallbacks
+        fake_stdout = json.dumps(
+            {
+                "ok": True,
+                "duration_sec": 4.2,
+                "queries": ["Site Reliability Engineer"],
+                "boards": {
+                    "ladders": {"status": "ok", "count": 2},
+                    "hiringcafe": {"status": "ok", "count": 1},
+                    "builtin": {"status": "ok", "count": 2},
+                    "simplyhired": {"status": "ok", "count": 1},
+                },
+                "jobs": [
+                    {
+                        "board": "ladders",
+                        "board_label": "Ladders ($100K+)",
+                        "require_direct_ats": True,
+                        "company": "Summit Robotics",
+                        "company_domain": "",
+                        "title": "Sr. Site Reliability Engineer",
+                        "location": "Remote (United States)",
+                        "salary": "$160,000 - $195,000",
+                        "posted_at": "Yesterday",
+                        "snippet": "Own Kubernetes, observability, and incident response.",
+                        "url": "https://www.theladders.com/job/sr-site-reliability-engineer-summit-robotics-virtual-travel_1",
+                    },
+                    {
+                        "board": "ladders",
+                        "board_label": "Ladders ($100K+)",
+                        "require_direct_ats": True,
+                        "company": "Paywalled Corp",
+                        "company_domain": "",
+                        "title": "Staff SRE",
+                        "location": "Remote (United States)",
+                        "salary": "$175,000",
+                        "posted_at": "Today",
+                        "snippet": "Should drop cleanly if no direct ATS matches.",
+                        "url": "https://www.theladders.com/job/staff-sre-paywalled-corp-virtual-travel_2",
+                    },
+                    {
+                        "board": "hiringcafe",
+                        "board_label": "Hiring.cafe",
+                        "require_direct_ats": True,
+                        "company": "Pinecone Cloud",
+                        "company_domain": "pineconecloud.io",
+                        "title": "Senior Site Reliability Engineer",
+                        "location": "Remote (United States)",
+                        "salary": "$155,000 - $185,000",
+                        "posted_at": "2d",
+                        "snippet": "Grafana, Prometheus, and Terraform platform automation.",
+                        "url": "",
+                    },
+                    {
+                        "board": "builtin",
+                        "board_label": "BuiltIn",
+                        "require_direct_ats": False,
+                        "company": "Redwood Data",
+                        "company_domain": "",
+                        "title": "Quality Engineering Lead",
+                        "location": "Remote (United States)",
+                        "salary": "$140,000 - $175,000",
+                        "posted_at": "2 Days Ago",
+                        "snippet": "Playwright automation and release quality leadership.",
+                        "url": "https://builtin.com/job/quality-engineering-lead/555",
+                    },
+                    {
+                        "board": "simplyhired",
+                        "board_label": "SimplyHired",
+                        "require_direct_ats": False,
+                        "company": "BerlinOnly GmbH",
+                        "company_domain": "",
+                        "title": "Staff Site Reliability Engineer",
+                        "location": "Remote (United States)",
+                        "salary": "",
+                        "posted_at": "1d",
+                        "snippet": "Distributed systems infrastructure.",
+                        "url": "https://www.simplyhired.com/job/abc123",
+                    },
+                ],
+            }
+        )
+
+        class _FakeProc:
+            def __init__(self, stdout: str) -> None:
+                self.returncode = 0
+                self.stdout = stdout
+                self.stderr = ""
+
+        def _fake_resolver(company: str, role: str, jd_hint: str = ""):
+            c_low = company.lower()
+            if c_low == "summit robotics":
+                return {
+                    "ats": "ashby",
+                    "token": "summitrobotics",
+                    "company": "Summit Robotics",
+                    "role": role,
+                    "location": "Remote (United States)",
+                    "url": "https://jobs.ashbyhq.com/summitrobotics/abc-123",
+                    "jd_text": "Direct ATS JD for Summit Robotics.",
+                    "salary_range": "$165,000 - $195,000",
+                    "posted_at": "2026-12-05",
+                }
+            if c_low == "pinecone cloud":
+                self.assertIn("pineconecloud.io", jd_hint)
+                return {
+                    "ats": "smartrecruiters",
+                    "token": "pineconecloud",
+                    "company": "Pinecone Cloud",
+                    "role": role,
+                    "location": "Remote (United States)",
+                    "url": "https://jobs.smartrecruiters.com/pineconecloud/99",
+                    "jd_text": "Direct SmartRecruiters JD for Pinecone Cloud.",
+                    "salary_range": "$155,000 - $185,000",
+                    "posted_at": "2026-12-04",
+                }
+            if c_low == "berlinonly gmbh":
+                return {"rejected_location": True}
+            return None
+
+        env_clean = {k: v for k, v in os.environ.items() if k != "JOBSEARCH_DISABLE_BROWSER_SCOUT"}
+        with (
+            mock.patch.dict(os.environ, env_clean, clear=True),
+            mock.patch("job_discovery.shutil.which", return_value="/usr/local/bin/node"),
+            mock.patch("job_discovery.subprocess.run", return_value=_FakeProc(fake_stdout)),
+            mock.patch("job_discovery.resolve_direct_ats_job", side_effect=_fake_resolver),
+        ):
+            bs_jobs, bs_stats = _fetch_browser_scout_jobs("")
+
+        self.assertTrue(bs_stats["enabled"])
+        self.assertEqual(bs_stats["direct_ats_resolved"], 2)
+        urls = [j["url"] for j in bs_jobs]
+        # Never emits paywalled Ladders or Hiring.cafe URLs; rejects location-failed SimplyHired lead
+        self.assertFalse(any("theladders.com" in u for u in urls))
+        self.assertFalse(any("hiringcafe.com" in u for u in urls))
+        self.assertFalse(any(j["company"] == "Paywalled Corp" for j in bs_jobs))
+        self.assertFalse(any(j["company"] == "BerlinOnly GmbH" for j in bs_jobs))
+        self.assertIn("https://jobs.ashbyhq.com/summitrobotics/abc-123", urls)
+        self.assertIn("https://jobs.smartrecruiters.com/pineconecloud/99", urls)
+        self.assertIn("https://builtin.com/job/quality-engineering-lead/555", urls)
+        self.assertEqual(len(bs_jobs), 3)
 
 
 if __name__ == "__main__":

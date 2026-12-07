@@ -2783,7 +2783,7 @@
             </div>
           </h3>
           <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
-            Scans your <strong>Passion Watchlist</strong> (verified Greenhouse, Ashby, Lever, Workable, Rippling, SmartRecruiters, BambooHR, and Workday boards), <strong>Direct-ATS Lead Radar</strong> (resolving public feeds straight to free employer ATS pages), <strong>HN Who's Hiring</strong>, <strong>LinkedIn Jobs</strong>, and open remote boards—filtering out gambling/betting and scoring both <strong>Skill Fit</strong> &amp; <strong>Passion Fit</strong>.
+            Scans your <strong>Passion Watchlist</strong> (verified Greenhouse, Ashby, Lever, Workable, Rippling, SmartRecruiters, BambooHR, and Workday boards), <strong>Live Browser Scout</strong> (TheLadders $100K+, ZipRecruiter, BuiltIn, SimplyHired &amp; Hiring.cafe auto-resolved to free Direct ATS pages), <strong>Direct-ATS Lead Radar</strong>, <strong>HN Who's Hiring</strong>, and open remote feeds—filtering out gambling/betting and scoring both <strong>Skill Fit</strong> &amp; <strong>Passion Fit</strong>.
           </div>
           <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
             <div style="flex:2;min-width:220px;">
@@ -2814,10 +2814,10 @@
                 <input type="checkbox" id="discoverIncludeOpenBoards" checked onchange="renderDiscoveredJobs()" style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
                 <span>Include Open Remote Boards</span>
               </label>
-              <button class="chip" style="height:32px;" onclick="openLaddersKeywordSearch()" title="Open your current keyword search directly on TheLadders ($100K+ Remote &amp; US Jobs)">
-                <svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                <span>Search Ladders ($100K+)</span>
-              </button>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);cursor:pointer;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-sub);white-space:nowrap;" title="Runs headless Chrome across TheLadders ($100K+), ZipRecruiter, BuiltIn, SimplyHired &amp; Hiring.cafe and resolves matches to free direct employer ATS pages">
+                <input type="checkbox" id="discoverIncludeBrowserScout" checked style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
+                <span>Live Browser Scout</span>
+              </label>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button class="secondary" id="btnSendDigest" onclick="sendScoutDigestNow(false)" title="Send today's Passion Scout morning digest to Slack now">
@@ -2833,29 +2833,8 @@
           <div id="discoverDomainChips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:10px;border-top:1px solid var(--border);"></div>
         </div>
 
-        <!-- CURATED 1-CLICK EXTERNAL JOB BOARD SEARCH LAUNCHERS -->
-        <div class="panel-box" style="flex:0 0 auto;">
-          <h3 style="cursor:pointer;user-select:none;" onclick="toggleBoardLaunchersPanel()">
-            <span class="panel-title-group">
-              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              <span>External Job Board Launchers</span>
-            </span>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span id="boardLaunchersCountBadge" class="badge tnum">0 searches</span>
-              <button type="button" class="chip" id="btnToggleBoardLaunchers" onclick="event.stopPropagation(); toggleBoardLaunchersPanel();" aria-expanded="false">Expand</button>
-            </div>
-          </h3>
-          <div id="boardLaunchersBody" style="display:none;flex-direction:column;gap:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <div id="boardLauncherFilterChips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
-              <span style="font-size:11.5px;color:var(--muted);font-weight:400;">Bookmarklet: Drag <a href="javascript:(function(){var s=window.getSelection().toString()||document.body.innerText.substring(0,4000);var t=document.title.split('|')[0].split('-')[0].trim();window.open('http://localhost:8080/?import_url='+encodeURIComponent(location.href)+'&import_title='+encodeURIComponent(t)+'&import_jd='+encodeURIComponent(s.substring(0,3500)),'_blank');})();" style="color:var(--link);font-weight:600;text-decoration:underline;" title="Drag this button to your browser Bookmarks Bar! Click it on any Ladders, LinkedIn, or Indeed job page to import and tailor in 1 click.">Tailor in Command Center</a> to your Bookmarks Bar.</span>
-            </div>
-            <div id="boardLaunchersGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;"></div>
-          </div>
-        </div>
-
         <!-- DISCOVERED & SCORED JOBS LIST -->
-        <div class="panel-box" style="flex:0 0 auto;margin-bottom:24px;">
+        <div class="panel-box" style="flex:0 0 auto;">
           <h3>
             <span class="panel-title-group">
               <svg class="ui-icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -2867,6 +2846,30 @@
             </div>
           </h3>
           <div id="discoveredJobsContainer" style="display:flex;flex-direction:column;gap:10px;"></div>
+        </div>
+
+        <!-- MANUAL FALLBACK SEARCH LAUNCHERS & BROWSER BOOKMARKLET -->
+        <div class="panel-box" style="flex:0 0 auto;margin-bottom:24px;">
+          <h3 style="cursor:pointer;user-select:none;" onclick="toggleBoardLaunchersPanel()">
+            <span class="panel-title-group">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span>Manual Fallback Search Links &amp; Browser Bookmarklet</span>
+            </span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="boardLaunchersCountBadge" class="badge tnum">0 searches</span>
+              <button type="button" class="chip" id="btnToggleBoardLaunchers" onclick="event.stopPropagation(); toggleBoardLaunchersPanel();" aria-expanded="false">Expand</button>
+            </div>
+          </h3>
+          <div id="boardLaunchersBody" style="display:none;flex-direction:column;gap:10px;">
+            <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;">
+              TheLadders ($100K+), ZipRecruiter, BuiltIn, SimplyHired, and Hiring.cafe are auto-harvested into cards above via Live Browser Scout. Use these saved links for Cloudflare-gated Indeed, authenticated LinkedIn searches, or import any open posting in 1 click via the bookmarklet.
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div id="boardLauncherFilterChips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+              <span style="font-size:11.5px;color:var(--muted);font-weight:400;">Bookmarklet: Drag <a href="javascript:(function(){var s=window.getSelection().toString()||document.body.innerText.substring(0,4000);var t=document.title.split('|')[0].split('-')[0].trim();window.open('http://localhost:8080/?import_url='+encodeURIComponent(location.href)+'&import_title='+encodeURIComponent(t)+'&import_jd='+encodeURIComponent(s.substring(0,3500)),'_blank');})();" style="color:var(--link);font-weight:600;text-decoration:underline;" title="Drag this button to your browser Bookmarks Bar! Click it on any Ladders, LinkedIn, or Indeed job page to import and tailor in 1 click.">Tailor in Command Center</a> to your Bookmarks Bar.</span>
+            </div>
+            <div id="boardLaunchersGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;"></div>
+          </div>
         </div>
       </div>
 
@@ -5079,14 +5082,6 @@
       }
     }
 
-    function openLaddersKeywordSearch() {
-      const q = (document.getElementById("discoverQueryInput").value || "").trim() ||
-        "CloudOps OR Site Reliability OR Observability OR Grafana OR QA Lead OR EdTech";
-      const url = "https://www.theladders.com/jobs/searchresults-jobs?keywords=" +
-        encodeURIComponent(q) + "&remoteFlags=Remote&daysPublished=14";
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-
     async function runJobDiscovery() {
       const btn = document.getElementById("btnScanBoards");
       const query = (document.getElementById("discoverQueryInput")?.value || "").trim();
@@ -5094,11 +5089,13 @@
       const domain_id = document.getElementById("discoverDomainSelect")?.value || "";
       const includeOpenEl = document.getElementById("discoverIncludeOpenBoards");
       const include_open_boards = includeOpenEl ? Boolean(includeOpenEl.checked) : true;
+      const browserScoutEl = document.getElementById("discoverIncludeBrowserScout");
+      const include_browser_scout = browserScoutEl ? Boolean(browserScoutEl.checked) : true;
       if (btn) {
         btn.disabled = true;
         btn.innerHTML = `${uiIcon("refresh")} <span>Running Passion Scout...</span>`;
       }
-      notify("Scanning Passion Watchlist boards, LinkedIn & open remote feeds with two-axis scoring...");
+      notify("Scanning Passion Watchlist, Live Browser Scout & open remote feeds with Direct-ATS resolution...");
       try {
         const res = await apiFetch("/api/jobs/discover", {
           method: "POST",
@@ -5108,6 +5105,7 @@
             track_filter,
             domain_id,
             include_open_boards,
+            include_browser_scout,
             enrich_ai: true
           })
         });
@@ -5183,6 +5181,12 @@
         );
       }
       if (stats && typeof stats === "object") {
+        const bs = (stats.browser_scout && stats.browser_scout.enabled)
+          ? stats.browser_scout
+          : (stats.interest_web && stats.interest_web.browser_scout && stats.interest_web.browser_scout.enabled ? stats.interest_web.browser_scout : null);
+        if (bs) {
+          parts.push(`Browser Scout: ${bs.emitted ?? 0} jobs (${bs.direct_ats_resolved ?? 0} Direct ATS)`);
+        }
         if (stats.scorer && typeof stats.scorer === "object" && stats.scorer.scored_jobs !== undefined) {
           parts.push(`Scored: ${stats.scorer.scored_jobs}/${stats.scorer.input_jobs ?? stats.scorer.scored_jobs}`);
         }

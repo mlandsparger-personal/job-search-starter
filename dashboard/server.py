@@ -989,12 +989,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 track_filter = (body.get("track_filter") or body.get("track") or "").strip()
                 domain_id = (body.get("domain_id") or body.get("domain_filter") or "").strip()
                 include_open = True if body.get("include_open_boards") is None else bool(body.get("include_open_boards"))
+                include_browser = True if body.get("include_browser_scout") is None else bool(body.get("include_browser_scout"))
                 enrich_ai = True if body.get("enrich_ai") is None else bool(body.get("enrich_ai"))
                 res = run_passion_scout(
                     custom_query=query,
                     track_filter=track_filter,
                     domain_filter=domain_id,
                     include_open_boards=include_open,
+                    include_browser_scout=include_browser,
                     enrich_ai=enrich_ai,
                 )
                 self._send_json(res)
