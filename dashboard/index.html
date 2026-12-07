@@ -2077,8 +2077,14 @@
         </div>
         <div style="display:flex;gap:10px;align-items:stretch;flex-wrap:wrap;">
           <div style="flex:1;min-width:280px;display:flex;flex-direction:column;gap:8px;">
-            <textarea id="customAppQuestionInput" style="width:100%;min-height:68px;max-height:140px;" placeholder="Paste the application question here..."></textarea>
-            <input id="customAppQuestionContext" type="text" style="width:100%;" placeholder="Optional context or constraints (e.g., Haven't used this app — research current bugs; emphasize Playwright; max 500 chars)" />
+            <div>
+              <label for="customAppQuestionInput" style="display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px;font-weight:600;text-transform:uppercase;">Application Question</label>
+              <textarea id="customAppQuestionInput" style="width:100%;min-height:68px;max-height:140px;" placeholder="Paste the application question here..."></textarea>
+            </div>
+            <div>
+              <label for="customAppQuestionContext" style="display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px;font-weight:600;text-transform:uppercase;">Optional Context, Bridge Angle, or Constraints</label>
+              <textarea id="customAppQuestionContext" style="width:100%;min-height:50px;max-height:110px;" placeholder="Optional context, bridge angle, or constraints (e.g., Bridge EdTech student-data PII/privacy to FDA/SaMD; emphasize Playwright; haven't used this app — research bugs)"></textarea>
+            </div>
           </div>
           <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:230px;">
             <div>

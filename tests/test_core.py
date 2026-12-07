@@ -61,6 +61,7 @@ from passion_scout import (  # noqa: E402
 from question_crafter import (  # noqa: E402
     _detect_product_audit_target,
     _extract_resume_context,
+    _split_inline_context,
     _synthesize_structured_answer,
 )
 from resume_importer import MAX_UPLOAD_BYTES, import_resume_file  # noqa: E402
@@ -1276,6 +1277,87 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             sync_res = sync_gmail_inbox(days=7, auto_discover=True)
         self.assertEqual(sync_res.get("new_apps_discovered", 0), 0)
         self.assertEqual(sync_res.get("matched_existing", 0), 0)
+
+    def test_question_crafter_regulated_compliance_and_context_routing(self) -> None:
+        synthetic_resume = (
+            "# Jordan Taylor\n\n"
+            "## Professional Experience\n\n"
+            "### Staff CloudOps Engineer | Apex Cloud – Remote\n"
+            "2024 – Present\n\n"
+            "- Managed Datadog-to-Grafana metric dashboards and Kubernetes cluster autoscaling across regions.\n"
+            "- Built GitOps alert diff verification workflows reducing configuration regressions across monitoring teams.\n\n"
+            "### Lead QA & Release Engineer | Northstar EdTech – Remote\n"
+            "2020 – 2024\n\n"
+            "- Built Playwright and Selenium regression suites cutting manual QA effort by 80% for a K-12 OneRoster student data sync platform serving millions of users.\n"
+            "- Translated legacy test plans into structured JIRA user stories tied directly to CI/CD release approvals and GitFlow hotfix gates.\n"
+            "- Partnered with product managers on feature design, requirements testability, and backwards compatibility across school district integrations.\n"
+            "- Enforced SOC-II and GDPR security controls, TLS certificate hygiene, and multi-stage deployment risk gates across student PII pipelines.\n\n"
+            "### Earlier Career: Systems & Integration QA\n"
+            "2014 – 2020\n\n"
+            "- **QA Analyst | BrightPath K12 – Denver, CO (2014 – 2020):** Executed test matrices and SIS integration validation for PowerSchool school district rollouts.\n"
+        )
+
+        # 1. Verify inline `context - ...` extraction and Earlier Career sub-bullet parsing
+        raw_pasted = (
+            "What experience do you have testing software in an FDA-regulated medical device, SaMD, "
+            "or similarly safety-critical environment? Please include your experience with software "
+            "verification, design controls, risk management, and traceability.\n\n"
+            "context - education/student data privacy. Explain PII, student data integrity, and security compared to FDA/SaMD."
+        )
+        clean_q, merged_ctx = _split_inline_context(raw_pasted, "")
+        self.assertNotIn("context -", clean_q.lower())
+        self.assertIn("student data privacy", merged_ctx.lower())
+
+        parsed_ctx = _extract_resume_context(synthetic_resume)
+        self.assertIn("Northstar EdTech", parsed_ctx["all_companies"])
+        self.assertIn("BrightPath K12", parsed_ctx["all_companies"])
+        self.assertTrue(any(e.get("company") == "BrightPath K12" for e in parsed_ctx["entries"]))
+
+        # 2. Verify regulated/FDA compliance synthesis with EdTech privacy bridge & dynamic bullet selection
+        rec, concise = _synthesize_structured_answer(
+            company="MedCheck AI",
+            role="Software Quality Engineering Lead",
+            question=raw_pasted,
+            style="both",
+            jd_text="Lead SaMD quality engineering, IEC 62304 verification, design controls, risk management, traceability, and AI evaluation.",
+            matched_keywords=["ai", "ci/cd", "lead", "requirements", "selenium"],
+            resume_text=synthetic_resume,
+        )
+        self.assertIn("Full transparency:", rec)
+        self.assertIn("Educational Data Integrity & Privacy Parallel to FDA/SaMD", rec)
+        self.assertIn("FERPA", rec)
+        self.assertIn("SOC-II", rec)
+        self.assertIn("Software Verification:", rec)
+        self.assertIn("Design Controls:", rec)
+        self.assertIn("Risk Management:", rec)
+        self.assertIn("Traceability:", rec)
+        self.assertIn("Northstar EdTech", rec)
+        # Ensure unrelated CloudOps employer was NOT falsely cited inside the EdTech bridge header
+        bridge_hdr = next(ln for ln in rec.splitlines() if "Educational Data Integrity" in ln).split(":", 1)[0]
+        self.assertNotIn("Apex Cloud", bridge_hdr)
+        # Ensure no raw filler keyword dump or awkward double punctuation artifacts
+        for bad_fragment in ("lead, requirements", "ai, ci/cd", ".).", ".."):
+            self.assertNotIn(bad_fragment, rec)
+            self.assertNotIn(bad_fragment, concise)
+        self.assertIn("Software Verification", concise)
+        self.assertIn("Design Controls", concise)
+        self.assertIn("Risk Management", concise)
+        self.assertIn("Traceability", concise)
+
+        # 3. Verify `qa_function_build` selects QA leadership/automation bullets over unrelated recent telemetry bullets
+        q_build = "Have you built or significantly scaled a software quality engineering or test function? Describe what you built."
+        rec_b, con_b = _synthesize_structured_answer(
+            company="MedCheck AI",
+            role="Software Quality Engineering Lead",
+            question=q_build,
+            style="both",
+            jd_text="Build QA automation frameworks and release gates.",
+            matched_keywords=["playwright", "ci/cd", "lead"],
+            resume_text=synthetic_resume,
+        )
+        self.assertIn("Northstar EdTech", rec_b)
+        self.assertIn("80%", rec_b)
+        self.assertNotIn("Datadog-to-Grafana metric dashboards", con_b)
 
 
 if __name__ == "__main__":
