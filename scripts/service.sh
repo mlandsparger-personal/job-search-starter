@@ -32,7 +32,7 @@ case "$cmd" in
     else
       PYTHON_BIN="$(command -v python3)"
     fi
-    sed -e "s|__REPO_DIR__|$ROOT_DIR|g" -e "s|__PYTHON_BIN__|$PYTHON_BIN|g" "$PLIST_SRC" > "$PLIST_DEST"
+    sed -e "s|__REPO_DIR__|$ROOT_DIR|g" -e "s|__PYTHON_BIN__|$PYTHON_BIN|g" -e "s|__HOME__|$HOME|g" "$PLIST_SRC" > "$PLIST_DEST"
 
     # Stop any manual foreground/daemon process currently holding port 8080
     EXISTING_PID=$(lsof -ti :8080 2>/dev/null || true)

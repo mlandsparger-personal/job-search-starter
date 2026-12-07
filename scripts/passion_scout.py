@@ -2179,13 +2179,29 @@ def agent_score_two_axis(
 # Agent 4: AI Scout Notes & Watchlist Expander
 # ---------------------------------------------------------------------------
 
-def _run_fast_ai_cli(prompt: str, timeout_sec: int = 12) -> Optional[str]:
-    """Run local AI CLI (`gemini` or `claude`) inside an isolated empty sandbox, honoring ai_settings."""
+def _run_fast_ai_cli(prompt: str, timeout_sec: int = 35) -> Optional[str]:
+    """Run local AI CLI (`agy`, `claude`, or `gemini`) inside an isolated empty sandbox, honoring ai_settings."""
     try:
-        from resume_tailor import _get_ai_preferences
-        enabled, pref = _get_ai_preferences()
+        import resume_tailor
+        enabled, pref = resume_tailor._get_ai_preferences()
+        agy_bin, claude_bin, gemini_bin = resume_tailor._resolve_local_ai_binaries(
+            which_fn=shutil.which,
+            exists_fn=os.path.exists,
+        )
+        candidates = resume_tailor._build_ai_cli_candidates(
+            prompt="",
+            pref=pref,
+            timeout_sec=timeout_sec,
+            agy_bin=agy_bin,
+            claude_bin=claude_bin,
+            gemini_bin=gemini_bin,
+        )
+        has_err_fn = resume_tailor._ai_output_has_error
     except Exception:
         enabled, pref = True, "auto"
+        candidates = []
+        has_err_fn = lambda out: ("EPERM" in out or "IneligibleTierError" in out or "Error in " in out[:120])
+
     if not enabled or pref == "none":
         return None
 
@@ -2195,27 +2211,14 @@ def _run_fast_ai_cli(prompt: str, timeout_sec: int = 12) -> Optional[str]:
     for secret_key in ("GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_WEBHOOK_URL", "AUTH_SECRET"):
         child_env.pop(secret_key, None)
 
-    gemini_bin = shutil.which("gemini") or ("/usr/local/bin/gemini" if os.path.exists("/usr/local/bin/gemini") else "")
-    if not gemini_bin and os.path.exists("/opt/homebrew/bin/gemini"):
-        gemini_bin = "/opt/homebrew/bin/gemini"
-    claude_bin = shutil.which("claude") or ""
-
-    candidates: List[List[str]] = []
-    if pref == "claude":
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", safe_prompt])
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", safe_prompt])
-    else:
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", safe_prompt])
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", safe_prompt])
-
     for cmd in candidates:
+        cmd_with_prompt = list(cmd)
+        if len(cmd_with_prompt) > 2:
+            cmd_with_prompt[2] = safe_prompt
+        cli_name = Path(cmd_with_prompt[0]).name
         try:
             proc = subprocess.run(
-                cmd,
+                cmd_with_prompt,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -2224,22 +2227,21 @@ def _run_fast_ai_cli(prompt: str, timeout_sec: int = 12) -> Optional[str]:
                 env=child_env,
             )
             if proc.returncode != 0:
-                err_line = (proc.stderr or "").strip().splitlines()[0][:180] if (proc.stderr or "").strip() else ""
+                err_line = (proc.stderr or proc.stdout or "").strip().splitlines()[0][:180] if (proc.stderr or proc.stdout or "").strip() else ""
                 if err_line:
                     print(
-                        f"[{now_iso()}] [PassionScout AI Warning] CLI exited {proc.returncode}: {_scrub_pii(err_line)}",
+                        f"[{now_iso()}] [PassionScout AI Warning] {cli_name} exited {proc.returncode}: {_scrub_pii(err_line)}",
                         flush=True,
                     )
                 continue
             out = (proc.stdout or "").strip()
-            if (
-                out
-                and "EPERM" not in out
-                and "IneligibleTierError" not in out
-                and "Error in " not in out[:120]
-            ):
+            if out and not has_err_fn(out):
                 return out
-        except Exception:
+        except Exception as exc:
+            print(
+                f"[{now_iso()}] [PassionScout AI Warning] {cli_name} failed: {_scrub_pii(str(exc)[:140])}",
+                flush=True,
+            )
             continue
     return None
 

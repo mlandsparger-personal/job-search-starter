@@ -522,6 +522,9 @@ class TestAiOptOutEnforcement(unittest.TestCase):
                 mock.patch.object(gmail_sync.subprocess, "run") as m_mail_sub,
             ):
                 self.assertIsNone(resume_tailor._run_local_ai_cli("test prompt"))
+                health = resume_tailor.check_local_ai_cli_health(timeout_sec=15)
+                self.assertTrue(health["ok"])
+                self.assertEqual(health["status"], "disabled")
                 self.assertIsNone(passion_scout._run_fast_ai_cli("test prompt"))
                 self.assertIsNone(question_crafter._try_gemini_cli("test prompt"))
                 self.assertIsNone(gmail_sync._classify_email_with_ai("Subj", "sender@example.org", "Body"))
@@ -530,6 +533,96 @@ class TestAiOptOutEnforcement(unittest.TestCase):
                 self.assertEqual(m_scout_sub.call_count, 0)
                 self.assertEqual(m_qa_sub.call_count, 0)
                 self.assertEqual(m_mail_sub.call_count, 0)
+
+    def test_agy_preferred_over_legacy_gemini_and_falls_through_on_ineligible_tier(self) -> None:
+        seen_cmds = []
+
+        def _fake_resolve(which_fn=None, exists_fn=None):
+            return ("/home/user/.local/bin/agy", "", "/usr/local/bin/gemini")
+
+        def _fake_subproc_auto(cmd, **kwargs):
+            seen_cmds.append(list(cmd))
+            cli_name = Path(cmd[0]).name
+            if cli_name == "agy":
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=0,
+                    stdout="OK",
+                    stderr="",
+                )
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=55,
+                stdout="",
+                stderr="IneligibleTierError: This client is no longer supported",
+            )
+
+        with (
+            mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(True, "auto")),
+            mock.patch.object(resume_tailor, "_resolve_local_ai_binaries", side_effect=_fake_resolve),
+            mock.patch.object(resume_tailor.subprocess, "run", side_effect=_fake_subproc_auto),
+        ):
+            health_ok = resume_tailor.check_local_ai_cli_health(timeout_sec=25)
+        self.assertTrue(health_ok["ok"])
+        self.assertEqual(health_ok["cli"], "agy")
+        self.assertEqual(len(seen_cmds), 1)
+        self.assertEqual(Path(seen_cmds[0][0]).name, "agy")
+        self.assertEqual(seen_cmds[0][1], "-p")
+        self.assertIn("--disable-slash-commands", seen_cmds[0])
+        self.assertIn("--output-format", seen_cmds[0])
+
+        # Verify legacy preferred_cli="gemini" failing with IneligibleTierError falls through cleanly to agy
+        fallback_cmds = []
+
+        def _fake_subproc_fallback(cmd, **kwargs):
+            fallback_cmds.append(list(cmd))
+            cli_name = Path(cmd[0]).name
+            if cli_name == "gemini":
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=55,
+                    stdout="",
+                    stderr="Error authenticating: IneligibleTierError: This client is no longer supported",
+                )
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=0,
+                stdout=(
+                    "=== Option 1 — Recommended (Detailed & Tailored to Example Co) ===\n"
+                    + ("Grounded software verification experience across Apex Cloud. " * 4)
+                ),
+                stderr="",
+            )
+
+        with (
+            mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(True, "gemini")),
+            mock.patch.object(resume_tailor, "_resolve_local_ai_binaries", side_effect=_fake_resolve),
+            mock.patch.object(question_crafter.subprocess, "run", side_effect=_fake_subproc_fallback),
+        ):
+            out, status, note = question_crafter._try_local_ai_with_status("Prompt body", timeout_sec=30)
+        self.assertIsNotNone(out)
+        self.assertEqual(status, "local_ai")
+        self.assertIn("agy", note)
+        self.assertEqual([Path(c[0]).name for c in fallback_cmds], ["gemini", "agy"])
+
+        # Verify health check fails loudly and reports IneligibleTierError if all CLIs fail
+        def _fake_all_fail(cmd, **kwargs):
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=55,
+                stdout="",
+                stderr="Error authenticating: IneligibleTierError: This client is no longer supported",
+            )
+
+        with (
+            mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(True, "gemini")),
+            mock.patch.object(resume_tailor, "_resolve_local_ai_binaries", return_value=("", "", "/usr/local/bin/gemini")),
+            mock.patch.object(resume_tailor.subprocess, "run", side_effect=_fake_all_fail),
+        ):
+            health_fail = resume_tailor.check_local_ai_cli_health(timeout_sec=20)
+        self.assertFalse(health_fail["ok"])
+        self.assertEqual(health_fail["status"], "error")
+        self.assertIn("IneligibleTierError", health_fail["detail"])
 
 
 if __name__ == "__main__":

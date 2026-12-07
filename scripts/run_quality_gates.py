@@ -295,6 +295,37 @@ def _gate_playwright_e2e(include_e2e: bool) -> dict:
     }
 
 
+def _gate_live_ai_cli(include_live_ai: bool) -> dict:
+    if not include_live_ai:
+        return {
+            "id": "live_ai_cli",
+            "name": "Live Local AI CLI Smoke Check",
+            "status": "ready",
+            "ok": True,
+            "tests_count": 0,
+            "duration_ms": 0,
+            "summary": "Ready (run with --with-live-ai or Setup Step 5 'Test AI CLI Now' to verify live auth/tier)",
+        }
+
+    scripts_dir = str(ROOT_DIR / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import resume_tailor  # noqa: E402
+
+    res = resume_tailor.check_local_ai_cli_health(timeout_sec=35)
+    ok = bool(res.get("ok"))
+    return {
+        "id": "live_ai_cli",
+        "name": "Live Local AI CLI Smoke Check",
+        "status": "pass" if ok else "fail",
+        "ok": ok,
+        "tests_count": 1,
+        "duration_ms": int(res.get("duration_ms") or 0),
+        "summary": str(res.get("detail") or ("Healthy" if ok else "Failed")),
+        "errors": [] if ok else [str(res.get("detail") or "Live AI CLI check failed")],
+    }
+
+
 def load_last_gate_report() -> Optional[dict]:
     if not REPORT_PATH.exists():
         return None
@@ -304,7 +335,7 @@ def load_last_gate_report() -> Optional[dict]:
         return None
 
 
-def run_all_gates(include_e2e: bool = False, save_report: bool = True) -> dict:
+def run_all_gates(include_e2e: bool = False, save_report: bool = True, include_live_ai: bool = False) -> dict:
     started_all = time.perf_counter()
     gates = [
         _gate_syntax(),
@@ -312,11 +343,14 @@ def run_all_gates(include_e2e: bool = False, save_report: bool = True) -> dict:
         _run_unittest_gate("ai_guardrails", "AI Guardrail & Anti-Hallucination Evals", "test_ai_guardrails.py"),
         _gate_hygiene(),
         _gate_playwright_e2e(include_e2e=include_e2e),
+        _gate_live_ai_cli(include_live_ai=include_live_ai),
     ]
     executed_ok = all(g["ok"] for g in gates if g["status"] != "ready")
     if not include_e2e:
         # Ensure E2E spec file itself exists even in fast mode
-        executed_ok = executed_ok and all(g["ok"] for g in gates)
+        executed_ok = executed_ok and all(g["ok"] for g in gates if g["id"] != "live_ai_cli")
+    if include_live_ai:
+        executed_ok = executed_ok and all(g["ok"] for g in gates if g["id"] == "live_ai_cli")
 
     total_ms = int((time.perf_counter() - started_all) * 1000)
     total_assertions = sum(int(g.get("tests_count") or 0) for g in gates if g["status"] == "pass")
@@ -352,11 +386,16 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--fast", action="store_true", help="Run syntax, unit, AI guardrails, and hygiene gates (default).")
     group.add_argument("--with-e2e", action="store_true", help="Also run full Playwright browser E2E suite.")
+    parser.add_argument("--with-live-ai", action="store_true", help="Also run a live local AI CLI health check (catches IneligibleTierError / expired auth).")
     parser.add_argument("--json", action="store_true", help="Emit JSON output instead of human summary.")
     parser.add_argument("--no-save", action="store_true", help="Do not write tracker/quality_gate_status.json.")
     args = parser.parse_args()
 
-    report = run_all_gates(include_e2e=bool(args.with_e2e), save_report=not args.no_save)
+    report = run_all_gates(
+        include_e2e=bool(args.with_e2e),
+        save_report=not args.no_save,
+        include_live_ai=bool(args.with_live_ai),
+    )
     if args.json:
         print(json.dumps(report, indent=2))
     else:

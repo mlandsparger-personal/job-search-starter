@@ -3392,25 +3392,28 @@
         <!-- 5C. Local AI CLI & Guardrails -->
         <div class="card-surface" style="display:flex;flex-direction:column;gap:10px;padding:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-            <strong style="font-size:13px;color:var(--text);">C. Optional Local AI CLI (Gemini CLI / Claude Code) &amp; Privacy Guardrails</strong>
-            <div style="display:flex;gap:6px;" id="setupAiCliBadges"></div>
+            <strong style="font-size:13px;color:var(--text);">C. Optional Local AI CLI (Antigravity agy / Claude Code / Gemini CLI) &amp; Privacy Guardrails</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="setupAiCliBadges"></div>
           </div>
           <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
-            Everything runs out of the box without any AI key or API fee using built-in deterministic tailoring and ATS keyword scoring. If you install <code>gemini</code> or <code>claude</code> locally, tailoring &amp; discovery run strictly in local read-only mode, validate employers against <code>master/master-resume.md</code>, and <strong>never auto-submit applications or send emails externally</strong> without your explicit click.
+            Everything runs out of the box without any AI key or API fee using built-in deterministic tailoring and ATS keyword scoring. If you install <code>agy</code> (Antigravity CLI), <code>claude</code>, or <code>gemini</code> locally, tailoring &amp; discovery run strictly in an isolated read-only temp sandbox, validate employers against <code>master/master-resume.md</code>, and <strong>never auto-submit applications or send emails externally</strong> without your explicit click.
           </div>
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
             <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text);cursor:pointer;">
               <input type="checkbox" id="setupAiEnabled" checked />
               <span>Allow Local AI CLI Tailoring</span>
             </label>
-            <select id="setupAiPreferredCli" style="width:240px;">
-              <option value="auto">Auto (Use Installed CLI if available)</option>
-              <option value="gemini">Prefer Gemini CLI</option>
+            <select id="setupAiPreferredCli" style="width:260px;">
+              <option value="auto">Auto (Prefer Antigravity agy &rarr; Claude &rarr; Gemini)</option>
+              <option value="agy">Prefer Antigravity CLI (agy)</option>
               <option value="claude">Prefer Claude Code CLI</option>
+              <option value="gemini">Prefer Gemini CLI (Legacy)</option>
               <option value="none">Deterministic Only (Disable AI CLI)</option>
             </select>
             <button type="button" class="secondary" onclick="saveSetupAiConfig()">Save AI Preferences</button>
+            <button type="button" class="chip" id="btnTestSetupAiCli" onclick="testSetupAiCli()">Test AI CLI Now</button>
           </div>
+          <div id="setupAiTestResult" style="display:none;font-size:12px;line-height:1.45;"></div>
         </div>
 
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
@@ -8202,8 +8205,9 @@
       const aiBadges = document.getElementById("setupAiCliBadges");
       if (aiBadges) {
         aiBadges.innerHTML =
-          `<span class="badge ${st.gemini_installed ? "good" : ""}">Gemini CLI: ${st.gemini_installed ? "Detected" : "Not Found"}</span>` +
-          `<span class="badge ${st.claude_installed ? "good" : ""}">Claude CLI: ${st.claude_installed ? "Detected" : "Not Found"}</span>`;
+          `<span class="badge ${st.agy_installed ? "good" : ""}">Antigravity (agy): ${st.agy_installed ? "Detected" : "Not Found"}</span>` +
+          `<span class="badge ${st.claude_installed ? "good" : ""}">Claude CLI: ${st.claude_installed ? "Detected" : "Not Found"}</span>` +
+          `<span class="badge ${st.gemini_installed ? "good" : ""}">Gemini CLI: ${st.gemini_installed ? "Detected" : "Not Found"}</span>`;
       }
 
       renderSetupChecklist();
@@ -8568,6 +8572,39 @@
         notify(`Saved AI CLI settings (mode: ${data.ai_settings.preferred_cli})!`);
         await loadState();
         await loadSetupWizard(true);
+      }
+    }
+
+    async function testSetupAiCli() {
+      const btn = document.getElementById("btnTestSetupAiCli");
+      const outEl = document.getElementById("setupAiTestResult");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Testing AI CLI...";
+      }
+      if (outEl) {
+        outEl.style.display = "block";
+        outEl.style.color = "var(--muted)";
+        outEl.textContent = "Running live non-interactive health check against configured local AI CLI...";
+      }
+      try {
+        const res = await apiFetch("/api/setup/ai-test", { method: "POST" });
+        const data = await res.json();
+        if (outEl) {
+          outEl.style.color = data.ok ? "var(--success)" : "var(--danger, #e05252)";
+          outEl.textContent = data.detail || (data.ok ? "AI CLI is healthy." : "AI CLI check failed.");
+        }
+        notify(data.ok ? `AI CLI ready (${data.cli || "ok"})` : (data.detail || "AI CLI check failed"));
+      } catch (e) {
+        if (outEl) {
+          outEl.style.color = "var(--danger, #e05252)";
+          outEl.textContent = "AI CLI test request failed: " + e;
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Test AI CLI Now";
+        }
       }
     }
 

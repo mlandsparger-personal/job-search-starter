@@ -527,39 +527,62 @@ Body:
 
 Respond with ONLY the single lowercase category word and nothing else."""
 
-    sandbox_dir = Path(tempfile.gettempdir()) / "passion-scout-ai-sandbox"
+    sandbox_dir = Path(tempfile.gettempdir()) / "job-search-ai-sandbox"
     sandbox_dir.mkdir(parents=True, exist_ok=True)
-    gemini_bin = shutil.which("gemini") or ("/usr/local/bin/gemini" if os.path.exists("/usr/local/bin/gemini") else "")
-    if not gemini_bin and os.path.exists("/opt/homebrew/bin/gemini"):
-        gemini_bin = "/opt/homebrew/bin/gemini"
-    claude_bin = shutil.which("claude") or ""
+    child_env = os.environ.copy()
+    for secret_key in ("GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_WEBHOOK_URL", "AUTH_SECRET"):
+        child_env.pop(secret_key, None)
 
-    candidates: List[List[str]] = []
-    if pref == "claude":
-        if claude_bin and os.path.exists(claude_bin):
+    try:
+        import resume_tailor
+        agy_bin, claude_bin, gemini_bin = resume_tailor._resolve_local_ai_binaries(
+            which_fn=shutil.which,
+            exists_fn=os.path.exists,
+        )
+        candidates = resume_tailor._build_ai_cli_candidates(
+            prompt=prompt,
+            pref=pref,
+            timeout_sec=45,
+            agy_bin=agy_bin,
+            claude_bin=claude_bin,
+            gemini_bin=gemini_bin,
+        )
+        has_err_fn = resume_tailor._ai_output_has_error
+    except Exception:
+        agy_bin = shutil.which("agy") or ""
+        claude_bin = shutil.which("claude") or ""
+        gemini_bin = shutil.which("gemini") or ("/usr/local/bin/gemini" if os.path.exists("/usr/local/bin/gemini") else "")
+        candidates = []
+        if agy_bin:
+            candidates.append([agy_bin, "-p", prompt, "--disable-slash-commands", "--output-format", "text", "--print-timeout", "40s"])
+        if claude_bin:
             candidates.append([claude_bin, "-p", prompt])
-        if gemini_bin and os.path.exists(gemini_bin):
+        if gemini_bin:
             candidates.append([gemini_bin, "-p", prompt])
-    else:
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", prompt])
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", prompt])
+        has_err_fn = lambda out: ("IneligibleTierError" in out or "EPERM" in out)
 
     for cmd in candidates:
+        cli_name = Path(cmd[0]).name
         try:
             proc = subprocess.run(
                 cmd,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=45,
                 cwd=str(sandbox_dir),
-                env=os.environ.copy(),
+                env=child_env,
             )
-            if proc.returncode != 0:
+            raw_out = (proc.stdout or "").strip()
+            if proc.returncode != 0 or not raw_out or has_err_fn(raw_out):
+                err_src = (proc.stderr or raw_out or "").strip().splitlines()
+                err_msg = err_src[0][:160] if err_src else f"exit code {proc.returncode}"
+                print(
+                    f"[GmailSync AI Warning] {cli_name} failed: {err_msg}",
+                    flush=True,
+                )
                 continue
-            raw = (proc.stdout or "").strip().lower()
+            raw = raw_out.lower()
             token = raw.splitlines()[0].strip().strip(".,:;\"'` ") if raw else ""
             if token in _VALID_EMAIL_CATEGORIES:
                 return token
@@ -569,7 +592,8 @@ Respond with ONLY the single lowercase category word and nothing else."""
                 for w in words:
                     if w in _VALID_EMAIL_CATEGORIES:
                         return w
-        except Exception:
+        except Exception as exc:
+            print(f"[GmailSync AI Warning] {cli_name} exception: {str(exc)[:140]}", flush=True)
             continue
     return None
 

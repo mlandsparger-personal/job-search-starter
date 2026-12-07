@@ -97,6 +97,8 @@ from passion_scout import (  # noqa: E402
 from question_crafter import craft_application_answer  # noqa: E402
 from resume_importer import import_resume_file  # noqa: E402
 from resume_tailor import (  # noqa: E402
+    _resolve_local_ai_binaries,
+    check_local_ai_cli_health,
     fetch_job_posting_from_url,
     tailor_application_materials,
 )
@@ -162,16 +164,11 @@ def _compute_setup_status(profile: Optional[dict] = None, include_files: bool = 
     gd_cfg = prof.get("google_drive") or {}
     gdrive_configured = bool((gd_cfg.get("apps_script_webhook_url") or "").strip())
 
-    gemini_bin = shutil.which("gemini") or (
-        "/usr/local/bin/gemini"
-        if os.path.exists("/usr/local/bin/gemini")
-        else ("/opt/homebrew/bin/gemini" if os.path.exists("/opt/homebrew/bin/gemini") else "")
-    )
-    claude_bin = shutil.which("claude") or ""
+    agy_bin, claude_bin, gemini_bin = _resolve_local_ai_binaries()
     ai_cfg = prof.get("ai_settings") or {}
     ai_enabled = True if ai_cfg.get("enabled") is None else bool(ai_cfg.get("enabled"))
     preferred_cli = str(ai_cfg.get("preferred_cli") or "auto").strip().lower()
-    if preferred_cli not in ("auto", "gemini", "claude", "none"):
+    if preferred_cli not in ("auto", "agy", "claude", "gemini", "none"):
         preferred_cli = "auto"
 
     res = {
@@ -183,9 +180,10 @@ def _compute_setup_status(profile: Optional[dict] = None, include_files: bool = 
         "work_search_done": work_search_done,
         "slack_configured": slack_configured,
         "gdrive_configured": gdrive_configured,
+        "agy_installed": bool(agy_bin),
         "gemini_installed": bool(gemini_bin),
         "claude_installed": bool(claude_bin),
-        "ai_cli_available": bool(gemini_bin or claude_bin),
+        "ai_cli_available": bool(agy_bin or claude_bin or gemini_bin),
         "ai_settings": {"enabled": ai_enabled, "preferred_cli": preferred_cli},
     }
 
@@ -1192,13 +1190,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/setup/ai-config":
                 enabled = True if body.get("enabled") is None else bool(body.get("enabled"))
                 pref = str(body.get("preferred_cli") or "auto").strip().lower()
-                if pref not in ("auto", "gemini", "claude", "none"):
-                    self._send_json({"ok": False, "error": "preferred_cli must be auto, gemini, claude, or none"}, status=400)
+                if pref not in ("auto", "agy", "claude", "gemini", "none"):
+                    self._send_json({"ok": False, "error": "preferred_cli must be auto, agy, claude, gemini, or none"}, status=400)
                     return
                 prof = load_profile()
                 prof["ai_settings"] = {"enabled": enabled, "preferred_cli": pref}
                 save_profile(prof)
                 self._send_json({"ok": True, "ai_settings": prof["ai_settings"]})
+                return
+
+            if path == "/api/setup/ai-test":
+                res = check_local_ai_cli_health(timeout_sec=35)
+                self._send_json(res, status=200)
                 return
 
             if path == "/api/qa/run-gates":

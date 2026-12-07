@@ -784,9 +784,9 @@ def _detect_question_themes(question: str, jd_text: str, candidate_context: str 
     return themes
 
 
-def _try_local_ai_with_status(prompt: str, timeout_sec: int = 50) -> Tuple[Optional[str], str, str]:
+def _try_local_ai_with_status(prompt: str, timeout_sec: int = 75) -> Tuple[Optional[str], str, str]:
     """
-    Attempt to invoke an installed local AI CLI (`gemini` or `claude`) in headless print mode,
+    Attempt to invoke an installed local AI CLI (`agy`, `claude`, or `gemini`) in headless print mode,
     honoring `master/profile.json -> ai_settings`.
     Returns `(output_or_none, status_code, human_note)`.
     """
@@ -797,26 +797,23 @@ def _try_local_ai_with_status(prompt: str, timeout_sec: int = 50) -> Tuple[Optio
     if not enabled or pref == "none":
         return None, "disabled", "Deterministic mode active (AI CLI disabled in Setup Step 5)."
 
-    gemini_bin = shutil.which("gemini") or (GEMINI_BIN if os.path.exists(GEMINI_BIN) else "")
-    if not gemini_bin and os.path.exists("/opt/homebrew/bin/gemini"):
-        gemini_bin = "/opt/homebrew/bin/gemini"
-    claude_bin = shutil.which("claude") or ""
-
-    candidates = []
-    if pref == "claude":
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", prompt])
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", prompt])
-    else:
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", prompt])
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", prompt])
+    agy_bin, claude_bin, gemini_bin = resume_tailor._resolve_local_ai_binaries(
+        which_fn=shutil.which,
+        exists_fn=os.path.exists,
+    )
+    candidates = resume_tailor._build_ai_cli_candidates(
+        prompt=prompt,
+        pref=pref,
+        timeout_sec=timeout_sec,
+        agy_bin=agy_bin,
+        claude_bin=claude_bin,
+        gemini_bin=gemini_bin,
+    )
 
     if not candidates:
-        return None, "cli_missing", "Deterministic mode (no local Gemini/Claude CLI found; copy the Grounded Prompt below for any AI chat)."
+        return None, "cli_missing", "Deterministic mode (no local Antigravity/Claude/Gemini CLI found; copy the Grounded Prompt below for any AI chat)."
 
+    sandbox_dir, child_env = resume_tailor._ensure_ai_sandbox_dir()
     last_err = ""
     for cmd in candidates:
         cli_name = Path(cmd[0]).name
@@ -827,29 +824,36 @@ def _try_local_ai_with_status(prompt: str, timeout_sec: int = 50) -> Tuple[Optio
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,
-                env=os.environ.copy(),
+                cwd=str(sandbox_dir),
+                env=child_env,
             )
             out = (proc.stdout or "").strip()
             if (
                 proc.returncode == 0
                 and len(out) > 120
-                and "EPERM" not in out
-                and "Error in " not in out
-                and "IneligibleTierError" not in out
+                and not resume_tailor._ai_output_has_error(out)
             ):
                 return out, "local_ai", f"Generated via local `{cli_name}` CLI strictly grounded in your canonical resume & research."
             err_src = (proc.stderr or out or "").strip().splitlines()
             if err_src:
                 last_err = f"{cli_name} unavailable ({err_src[0][:110]})"
+                print(
+                    f"[{now_iso()}] [QuestionCrafter AI Warning] {cli_name} exited {proc.returncode}: {err_src[0][:160]}",
+                    flush=True,
+                )
         except Exception as exc:
             last_err = f"{cli_name} timed out or failed ({str(exc)[:80]})"
+            print(
+                f"[{now_iso()}] [QuestionCrafter AI Warning] {cli_name} failed: {str(exc)[:140]}",
+                flush=True,
+            )
             continue
     return None, "cli_error", f"Used deterministic synthesizer because {last_err or 'local AI CLI did not return a valid draft'}."
 
 
-def _try_gemini_cli(prompt: str, timeout_sec: int = 50) -> Optional[str]:
+def _try_gemini_cli(prompt: str, timeout_sec: int = 75) -> Optional[str]:
     """
-    Attempt to invoke an installed local AI CLI (`gemini` or `claude`)
+    Attempt to invoke an installed local AI CLI (`agy`, `claude`, or `gemini`)
     in headless print mode, honoring `master/profile.json -> ai_settings`.
     """
     out, _, _ = _try_local_ai_with_status(prompt, timeout_sec=timeout_sec)
@@ -1875,14 +1879,16 @@ def craft_application_answer(
         f"- Provide TWO clearly labeled options:\n"
         f"  ### Option 1 — Recommended (Detailed & Tailored to {company})\n"
         f"  ### Option 2 — Shorter / Concise Version\n\n"
-        f"CANDIDATE RESUME:\n{resume_text[:3500]}\n"
+        f"CANDIDATE RESUME:\n{resume_text[:5500]}\n"
     )
 
-    ai_raw, ai_status, ai_note = _try_local_ai_with_status(grounded_prompt, timeout_sec=50)
+    ai_raw, ai_status, ai_note = _try_local_ai_with_status(grounded_prompt, timeout_sec=75)
     if ai_raw is not None and not _validate_crafted_ai_answer(ai_raw):
         ai_raw = None
         ai_status = "guardrail_rejected"
         ai_note = "AI draft failed safety/grounding validation; fell back cleanly to deterministic synthesis."
+    m_cli = re.search(r"local `([^`]+)` CLI", ai_note or "")
+    ai_cli_name = m_cli.group(1) if (ai_raw and m_cli) else ""
 
     rec_plain = _to_plain_text(rec_answer)
     concise_plain = _to_plain_text(concise_answer)
@@ -1923,6 +1929,8 @@ def craft_application_answer(
         "role": role,
         "question": question_clean,
         "used_gemini_cli": bool(ai_raw),
+        "used_local_ai": bool(ai_raw),
+        "ai_cli_name": ai_cli_name,
         "ai_status": ai_status,
         "ai_note": ai_note,
         "research_mode": research_data.get("mode", "interview_rubric"),

@@ -20,10 +20,12 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MASTER_MD_PATH = ROOT_DIR / "master" / "master-resume.md"
@@ -31,6 +33,7 @@ TRACKS_DIR = ROOT_DIR / "master" / "tracks"
 PROFILE_PATH = ROOT_DIR / "master" / "profile.json"
 APPS_DIR = ROOT_DIR / "applications"
 GEMINI_BIN = "/usr/local/bin/gemini"
+AGY_BIN = str(Path.home() / ".local" / "bin" / "agy")
 
 _JD_PLACEHOLDER_MARKERS = (
     "paste the full job description here",
@@ -453,7 +456,7 @@ def _get_ai_preferences() -> Tuple[bool, str]:
             ai_cfg = json.loads(PROFILE_PATH.read_text(encoding="utf-8")).get("ai_settings") or {}
             enabled = True if ai_cfg.get("enabled") is None else bool(ai_cfg.get("enabled"))
             pref = str(ai_cfg.get("preferred_cli") or "auto").strip().lower()
-            if pref not in ("auto", "gemini", "claude", "none"):
+            if pref not in ("auto", "agy", "claude", "gemini", "none"):
                 pref = "auto"
             return enabled, pref
         except Exception:
@@ -461,30 +464,121 @@ def _get_ai_preferences() -> Tuple[bool, str]:
     return True, "auto"
 
 
-def _run_local_ai_cli(prompt: str, timeout_sec: int = 90) -> Optional[str]:
-    """Run installed local AI CLI (`gemini` or `claude`) in headless mode, honoring ai_settings."""
+def _resolve_local_ai_binaries(
+    which_fn: Optional[Callable[[str], Optional[str]]] = None,
+    exists_fn: Optional[Callable[[str], bool]] = None,
+) -> Tuple[str, str, str]:
+    """Locate installed local AI CLIs `(agy_bin, claude_bin, gemini_bin)`."""
+    w_fn = which_fn or shutil.which
+    e_fn = exists_fn or os.path.exists
+
+    agy_bin = w_fn("agy") or ""
+    if not agy_bin:
+        for cand in (AGY_BIN, "/opt/homebrew/bin/agy", "/usr/local/bin/agy"):
+            if e_fn(cand):
+                agy_bin = cand
+                break
+
+    claude_bin = w_fn("claude") or ""
+    if not claude_bin:
+        for cand in (str(Path.home() / ".local" / "bin" / "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
+            if e_fn(cand):
+                claude_bin = cand
+                break
+
+    gemini_bin = w_fn("gemini") or ""
+    if not gemini_bin:
+        for cand in (GEMINI_BIN, "/opt/homebrew/bin/gemini"):
+            if e_fn(cand):
+                gemini_bin = cand
+                break
+
+    return agy_bin, claude_bin, gemini_bin
+
+
+def _build_ai_cli_candidates(
+    prompt: str,
+    pref: str = "auto",
+    timeout_sec: int = 90,
+    agy_bin: str = "",
+    claude_bin: str = "",
+    gemini_bin: str = "",
+) -> List[List[str]]:
+    """
+    Build ordered headless CLI commands, keeping `-p, prompt` at indexes `[1], [2]`.
+    Prefers `agy` over legacy `gemini` in `auto` mode because `gemini-cli` individual
+    OAuth hits `IneligibleTierError`.
+    """
+    agy_print_timeout = f"{max(10, int(timeout_sec) - 5)}s"
+    cmd_map: Dict[str, List[str]] = {}
+    if agy_bin:
+        cmd_map["agy"] = [
+            agy_bin,
+            "-p",
+            prompt,
+            "--disable-slash-commands",
+            "--output-format",
+            "text",
+            "--print-timeout",
+            agy_print_timeout,
+        ]
+    if claude_bin:
+        cmd_map["claude"] = [claude_bin, "-p", prompt]
+    if gemini_bin:
+        cmd_map["gemini"] = [gemini_bin, "-p", prompt]
+
+    if pref == "claude":
+        order = ("claude", "agy", "gemini")
+    elif pref == "gemini":
+        order = ("gemini", "agy", "claude")
+    else:
+        order = ("agy", "claude", "gemini")
+    return [cmd_map[name] for name in order if name in cmd_map]
+
+
+def _ensure_ai_sandbox_dir() -> Tuple[Path, Dict[str, str]]:
+    """Return `(sandbox_dir, clean_env)` for isolated headless AI CLI execution."""
+    sandbox_dir = Path(tempfile.gettempdir()) / "job-search-ai-sandbox"
+    sandbox_dir.mkdir(parents=True, exist_ok=True)
+    child_env = os.environ.copy()
+    for secret_key in ("GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_WEBHOOK_URL", "AUTH_SECRET"):
+        child_env.pop(secret_key, None)
+    return sandbox_dir, child_env
+
+
+def _ai_output_has_error(out: str) -> bool:
+    low_head = (out or "")[:200].lower()
+    return (
+        "EPERM" in (out or "")
+        or "IneligibleTierError" in (out or "")
+        or "Error authenticating" in (out or "")
+        or "Error in " in (out or "")[:140]
+        or low_head.startswith("error:")
+    )
+
+
+def _run_local_ai_cli(prompt: str, timeout_sec: int = 95) -> Optional[str]:
+    """Run installed local AI CLI (`agy`, `claude`, or `gemini`) in headless mode, honoring ai_settings."""
     enabled, pref = _get_ai_preferences()
     if not enabled or pref == "none":
         return None
 
-    gemini_bin = shutil.which("gemini") or (GEMINI_BIN if os.path.exists(GEMINI_BIN) else "")
-    if not gemini_bin and os.path.exists("/opt/homebrew/bin/gemini"):
-        gemini_bin = "/opt/homebrew/bin/gemini"
-    claude_bin = shutil.which("claude") or ""
-
-    candidates: List[List[str]] = []
-    if pref == "claude":
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", prompt])
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", prompt])
-    else:
-        if gemini_bin and os.path.exists(gemini_bin):
-            candidates.append([gemini_bin, "-p", prompt])
-        if claude_bin and os.path.exists(claude_bin):
-            candidates.append([claude_bin, "-p", prompt])
+    agy_bin, claude_bin, gemini_bin = _resolve_local_ai_binaries(
+        which_fn=shutil.which,
+        exists_fn=os.path.exists,
+    )
+    candidates = _build_ai_cli_candidates(
+        prompt=prompt,
+        pref=pref,
+        timeout_sec=timeout_sec,
+        agy_bin=agy_bin,
+        claude_bin=claude_bin,
+        gemini_bin=gemini_bin,
+    )
+    sandbox_dir, child_env = _ensure_ai_sandbox_dir()
 
     for cmd in candidates:
+        cli_name = Path(cmd[0]).name
         try:
             proc = subprocess.run(
                 cmd,
@@ -492,20 +586,110 @@ def _run_local_ai_cli(prompt: str, timeout_sec: int = 90) -> Optional[str]:
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,
-                env=os.environ.copy(),
+                cwd=str(sandbox_dir),
+                env=child_env,
             )
             out = (proc.stdout or "").strip()
-            if (
-                proc.returncode == 0
-                and len(out) > 400
-                and "EPERM" not in out
-                and "IneligibleTierError" not in out
-                and "Error in " not in out[:120]
-            ):
+            if proc.returncode == 0 and len(out) > 400 and not _ai_output_has_error(out):
                 return out
-        except Exception:
+            err_src = (proc.stderr or out or "").strip().splitlines()
+            err_msg = err_src[0][:160] if err_src else f"short/empty output ({len(out)} chars)"
+            print(
+                f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
+                f"[ResumeTailor AI Warning] {cli_name} exited {proc.returncode}: {err_msg}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(
+                f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
+                f"[ResumeTailor AI Warning] {cli_name} failed: {str(exc)[:140]}",
+                flush=True,
+            )
             continue
     return None
+
+
+def check_local_ai_cli_health(timeout_sec: int = 35) -> dict:
+    """
+    Execute a live non-interactive health check against configured local AI CLIs
+    to catch auth/tier errors (like `IneligibleTierError`) before silent fallback.
+    """
+    enabled, pref = _get_ai_preferences()
+    if not enabled or pref == "none":
+        return {
+            "ok": True,
+            "status": "disabled",
+            "cli": "none",
+            "path": "",
+            "detail": "AI CLI disabled in settings (deterministic mode).",
+            "duration_ms": 0,
+        }
+
+    agy_bin, claude_bin, gemini_bin = _resolve_local_ai_binaries(
+        which_fn=shutil.which,
+        exists_fn=os.path.exists,
+    )
+    candidates = _build_ai_cli_candidates(
+        prompt="Reply with ONLY the word: OK",
+        pref=pref,
+        timeout_sec=timeout_sec,
+        agy_bin=agy_bin,
+        claude_bin=claude_bin,
+        gemini_bin=gemini_bin,
+    )
+    if not candidates:
+        return {
+            "ok": False,
+            "status": "cli_missing",
+            "cli": "",
+            "path": "",
+            "detail": "No local AI CLI binary found (install agy, claude, or gemini).",
+            "duration_ms": 0,
+        }
+
+    sandbox_dir, child_env = _ensure_ai_sandbox_dir()
+    started = time.perf_counter()
+    last_cli = Path(candidates[0][0]).name
+    last_err = "AI CLI did not return a valid response."
+    for cmd in candidates:
+        cli_name = Path(cmd[0]).name
+        last_cli = cli_name
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                cwd=str(sandbox_dir),
+                env=child_env,
+            )
+            out = (proc.stdout or "").strip()
+            if proc.returncode == 0 and out and not _ai_output_has_error(out):
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                return {
+                    "ok": True,
+                    "status": "healthy",
+                    "cli": cli_name,
+                    "path": cmd[0],
+                    "detail": f"{cli_name} responded cleanly ({elapsed_ms} ms): {out.splitlines()[0][:60]}",
+                    "duration_ms": elapsed_ms,
+                }
+            err_lines = (proc.stderr or out or "").strip().splitlines()
+            last_err = err_lines[0][:180] if err_lines else f"exit code {proc.returncode}"
+        except Exception as exc:
+            last_err = str(exc)[:180]
+            continue
+
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    return {
+        "ok": False,
+        "status": "error",
+        "cli": last_cli,
+        "path": candidates[0][0],
+        "detail": f"{last_cli} health check failed: {last_err}",
+        "duration_ms": elapsed_ms,
+    }
 
 
 def _extract_contact_metadata(base_resume_md: str) -> Tuple[str, str, str]:
