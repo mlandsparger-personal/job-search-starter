@@ -1466,16 +1466,41 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         if body.get("new_status"):
                             a["status"] = body["new_status"]
                         if "scheduled_datetime" in body:
-                            ia["scheduled_datetime"] = body["scheduled_datetime"].strip()
-                            if ia["scheduled_datetime"]:
-                                ia["status"] = f"Scheduled: {ia['scheduled_datetime']}"
+                            sched_val = str(body["scheduled_datetime"] or "").strip()
+                            ia["scheduled_datetime"] = sched_val
+                            if sched_val:
+                                ia["status"] = f"Scheduled: {sched_val}"
                                 ia["needs_action"] = False
                                 ia["dismissed_from_queue"] = False
+                                rounds = ensure_interviews_list(a)
+                                pending_target = None
+                                for r in reversed(rounds):
+                                    if (r.get("status") or "").strip().lower() in ("needs scheduling", "action required", "on hold"):
+                                        pending_target = r
+                                        break
+                                if pending_target is None:
+                                    if rounds:
+                                        pending_target = rounds[-1]
+                                    else:
+                                        pending_target = {
+                                            "id": f"rnd-{uuid.uuid4().hex[:8]}",
+                                            "round": 1,
+                                            "title": ia.get("subject") or "Round 1 — Initial Interview",
+                                            "format": "Video / Phone",
+                                            "meeting_link": (ia.get("scheduling_links") or [""])[0],
+                                            "interviewers": ia.get("sender") or "",
+                                            "created_at": now_iso(),
+                                        }
+                                        rounds.append(pending_target)
+                                pending_target["status"] = "Scheduled"
+                                pending_target["scheduled_datetime"] = sched_val
+                                pending_target["updated_at"] = now_iso()
+                                sync_interview_action_summary(a)
                                 add_timeline_event(
                                     slug=slug,
                                     event_type="interview",
                                     category="interview",
-                                    title=f"Interview Scheduled: {ia['scheduled_datetime']}",
+                                    title=f"Interview Scheduled: {sched_val}",
                                     summary=f"Booked interview slot for {a.get('company')} — {a.get('role')}.",
                                 )
                         a["updated_at"] = now_iso()

@@ -21,6 +21,7 @@ import re
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from gdrive_sync import load_profile
 from job_manager import (
@@ -70,13 +71,274 @@ def _extract_meeting_join_links(text: str) -> List[str]:
     return found
 
 
-def _extract_confirmed_datetime(subject: str, body: str) -> str:
-    combined = f"{subject or ''}\n{body or ''}"
+def _clean_email_snippet(text: str, max_len: int = 280) -> str:
+    """Strip zero-width characters/non-breaking spaces and normalize whitespace."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"[\u200b\u200c\u200d\ufeff\u00a0]", " ", str(text))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:max_len]
+
+
+def _extract_interviewer_from_body(body: str) -> str:
+    """Extract interviewer name (and optional title) from confirmation email copy."""
+    cleaned = _clean_email_snippet(body, max_len=2000)
+    if not cleaned:
+        return ""
     m = re.search(
-        r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)?[a-z]*,?\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,\s*\d{4})?(?:\s*(?:@|at|,)?\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM|am|pm)(?:\s*(?:MT|MST|MDT|ET|EST|EDT|PT|PST|PDT|CT|CST|CDT))?)?",
-        combined,
+        r"\b(?i:virtual\s+)?(?i:interview|meeting|call|chat|speak|meet)\s+(?i:with)\s+"
+        r"([A-Z][A-Za-z'.-]+(?:\s+[A-Z][A-Za-z'.-]+){1,2}"
+        r"(?:,\s*(?:Sr\.?|Senior|Staff|VP|Sr\.?\s*VP|Director|Manager|Head|Lead|Partner|Engineer|Recruiter)"
+        r"(?:(?!\s+(?:at\s+https?://|on\s+\d|via\s+|for\s+)|(?<!Sr)(?<!Dr)(?<!Mr)(?<!Ms)\.|\n).){0,60})?)"
+        r"(?=\s+(?:at\s+https?://|on\s+\d|via\s+|for\s+)|(?<!Sr)(?<!Dr)(?<!Mr)(?<!Ms)\.|\s|$)",
+        cleaned,
     )
-    return m.group(0).strip(" ,") if m else ""
+    if not m:
+        return ""
+    return re.sub(r"\s+", " ", m.group(1)).strip(" ,.")
+
+
+def _safe_zoneinfo(tz_name: str) -> datetime.tzinfo:
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        offsets = {
+            "America/New_York": -5,
+            "America/Chicago": -6,
+            "America/Denver": -7,
+            "America/Los_Angeles": -8,
+            "UTC": 0,
+        }
+        return datetime.timezone(datetime.timedelta(hours=offsets.get(tz_name, 0)), name=tz_name)
+
+
+def _resolve_source_tz(tz_raw: str) -> Tuple[str, str]:
+    raw = (tz_raw or "").strip()
+    if not raw:
+        return "", ""
+    low = raw.lower()
+    iana_m = re.search(r"(America/[A-Za-z_]+)", raw)
+    tz_map = (
+        ("america/new_york", "America/New_York"),
+        ("america/chicago", "America/Chicago"),
+        ("america/denver", "America/Denver"),
+        ("america/phoenix", "America/Phoenix"),
+        ("america/los_angeles", "America/Los_Angeles"),
+        ("eastern", "America/New_York"),
+        ("central", "America/Chicago"),
+        ("mountain", "America/Denver"),
+        ("pacific", "America/Los_Angeles"),
+    )
+    zone = iana_m.group(1) if iana_m else ""
+    if not zone:
+        for cue, zname in tz_map:
+            if cue in low:
+                zone = zname
+                break
+    if not zone:
+        abbr_map = {
+            "est": "America/New_York",
+            "edt": "America/New_York",
+            "et": "America/New_York",
+            "cst": "America/Chicago",
+            "cdt": "America/Chicago",
+            "ct": "America/Chicago",
+            "mst": "America/Denver",
+            "mdt": "America/Denver",
+            "mt": "America/Denver",
+            "pst": "America/Los_Angeles",
+            "pdt": "America/Los_Angeles",
+            "pt": "America/Los_Angeles",
+            "utc": "UTC",
+            "gmt": "UTC",
+        }
+        for tok in re.findall(r"[a-z]+", low):
+            if tok in abbr_map:
+                zone = abbr_map[tok]
+                break
+
+    abbrev = ""
+    if "est" in low or "eastern standard" in low:
+        abbrev = "EST"
+    elif "edt" in low or "eastern daylight" in low:
+        abbrev = "EDT"
+    elif "eastern" in low:
+        abbrev = "ET"
+    elif "cst" in low or "central standard" in low:
+        abbrev = "CST"
+    elif "cdt" in low or "central daylight" in low:
+        abbrev = "CDT"
+    elif "central" in low:
+        abbrev = "CT"
+    elif "mst" in low or "mountain standard" in low:
+        abbrev = "MST"
+    elif "mdt" in low or "mountain daylight" in low:
+        abbrev = "MDT"
+    elif "mountain" in low:
+        abbrev = "MT"
+    elif "pst" in low or "pacific standard" in low:
+        abbrev = "PST"
+    elif "pdt" in low or "pacific daylight" in low:
+        abbrev = "PDT"
+    elif "pacific" in low:
+        abbrev = "PT"
+    elif "utc" in low:
+        abbrev = "UTC"
+    elif "gmt" in low:
+        abbrev = "GMT"
+    else:
+        abbrev = raw[:12].strip()
+    return zone, abbrev
+
+
+def _parse_12h_time(t_str: str) -> Optional[Tuple[int, int, str]]:
+    m = re.match(r"^\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\s*$", t_str or "", flags=re.IGNORECASE)
+    if not m:
+        return None
+    hh = int(m.group(1))
+    mm = int(m.group(2) or 0)
+    ap = m.group(3).upper()
+    hh_24 = hh % 12 + (12 if ap == "PM" else 0)
+    pretty = f"{hh}:{mm:02d} {ap}"
+    return hh_24, mm, pretty
+
+
+def _format_local_tz_label(dt_val: datetime.datetime) -> str:
+    raw = (dt_val.tzname() or "").strip()
+    alias = {
+        "MST": "MT",
+        "MDT": "MT",
+        "EST": "ET",
+        "EDT": "ET",
+        "CST": "CT",
+        "CDT": "CT",
+        "PST": "PT",
+        "PDT": "PT",
+    }
+    return alias.get(raw.upper(), raw or "Local")
+
+
+def _extract_confirmed_datetime(
+    subject: str,
+    body: str,
+    target_tz_name: Optional[str] = None,
+) -> str:
+    combined = _clean_email_snippet(f"{subject or ''} {body or ''}", max_len=3500)
+    if not combined:
+        return ""
+
+    month_lookup = {
+        "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+        "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+        "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+    }
+    tz_paren_or_word = (
+        r"(?:\s*\(([^)]+)\)|\s+(EST|EDT|ET|CST|CDT|CT|MST|MDT|MT|PST|PDT|PT|UTC|GMT|"
+        r"Eastern Standard Time|Eastern Daylight Time|Mountain Standard Time|Central Standard Time|Pacific Standard Time)\b)?"
+    )
+    time_tail = (
+        r"(?:\s*(?:@|at|,)?\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM))"
+        r"(?:\s*[-–]\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM)))?"
+        + tz_paren_or_word
+        + r")?"
+    )
+
+    year = datetime.date.today().year
+    month = day = 0
+    t_start_raw = t_end_raw = tz_raw = raw_match = ""
+
+    m_num = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b" + time_tail, combined, flags=re.IGNORECASE)
+    m_dmy = re.search(
+        r"\b(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+)?(\d{1,2})\s+"
+        r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|"
+        r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{4})\b" + time_tail,
+        combined,
+        flags=re.IGNORECASE,
+    )
+    m_mdy = re.search(
+        r"\b(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+)?"
+        r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|"
+        r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:,\s*(\d{4}))?\b" + time_tail,
+        combined,
+        flags=re.IGNORECASE,
+    )
+
+    # Pick the earliest time-bearing date match (or earliest match overall)
+    cands = []
+    if m_num:
+        cands.append(("num", m_num))
+    if m_dmy:
+        cands.append(("dmy", m_dmy))
+    if m_mdy:
+        cands.append(("mdy", m_mdy))
+    if not cands:
+        return ""
+    cands.sort(key=lambda item: (0 if item[1].group(4) else 1, item[1].start()))
+    kind, m_best = cands[0]
+    raw_match = m_best.group(0).strip(" ,.")
+
+    if kind == "num":
+        month, day, year = int(m_best.group(1)), int(m_best.group(2)), int(m_best.group(3))
+    elif kind == "dmy":
+        day = int(m_best.group(1))
+        month = month_lookup.get(m_best.group(2).lower(), 0)
+        year = int(m_best.group(3))
+    else:
+        month = month_lookup.get(m_best.group(1).lower(), 0)
+        day = int(m_best.group(2))
+        year = int(m_best.group(3) or datetime.date.today().year)
+
+    t_start_raw = (m_best.group(4) or "").strip()
+    t_end_raw = (m_best.group(5) or "").strip()
+    tz_raw = (m_best.group(6) or m_best.group(7) or "").strip()
+
+    try:
+        date_obj = datetime.date(year, month, day)
+    except ValueError:
+        return raw_match
+
+    parsed_start = _parse_12h_time(t_start_raw) if t_start_raw else None
+    parsed_end = _parse_12h_time(t_end_raw) if t_end_raw else None
+    src_zone, src_abbrev = _resolve_source_tz(tz_raw)
+
+    if parsed_start and src_zone:
+        sh, sm, orig_start_str = parsed_start
+        src_tzinfo = _safe_zoneinfo(src_zone)
+        tgt_tzinfo = _safe_zoneinfo(target_tz_name) if target_tz_name else datetime.datetime.now().astimezone().tzinfo
+        dt_start = datetime.datetime(year, month, day, sh, sm, tzinfo=src_tzinfo)
+        loc_start = dt_start.astimezone(tgt_tzinfo)
+        date_lbl = f"{loc_start.strftime('%a, %b')} {loc_start.day}, {loc_start.year}"
+        loc_start_str = f"{int(loc_start.strftime('%I'))}:{loc_start.strftime('%M %p')}"
+        loc_tz_lbl = _format_local_tz_label(loc_start)
+
+        if parsed_end:
+            eh, em, orig_end_str = parsed_end
+            dt_end = datetime.datetime(year, month, day, eh, em, tzinfo=src_tzinfo)
+            loc_end = dt_end.astimezone(tgt_tzinfo)
+            loc_end_str = f"{int(loc_end.strftime('%I'))}:{loc_end.strftime('%M %p')}"
+            loc_range = f"{loc_start_str} - {loc_end_str}"
+            orig_range = f"{orig_start_str} - {orig_end_str} {src_abbrev}".strip()
+        else:
+            loc_range = loc_start_str
+            orig_range = f"{orig_start_str} {src_abbrev}".strip()
+
+        if dt_start.utcoffset() != loc_start.utcoffset():
+            return f"{date_lbl} @ {loc_range} {loc_tz_lbl} ({orig_range})"
+        return f"{date_lbl} @ {loc_range} {loc_tz_lbl}"
+
+    date_lbl = f"{date_obj.strftime('%a, %b')} {date_obj.day}, {date_obj.year}"
+    if parsed_start:
+        _, _, s_pretty = parsed_start
+        if parsed_end:
+            _, _, e_pretty = parsed_end
+            t_part = f"{s_pretty} - {e_pretty}"
+        else:
+            t_part = s_pretty
+        if src_abbrev:
+            return f"{date_lbl} @ {t_part} {src_abbrev}"
+        return f"{date_lbl} @ {t_part}"
+    return date_lbl or raw_match
 
 
 def extract_scheduling_links(text: str) -> List[str]:
@@ -477,6 +739,8 @@ def sync_interview_action_summary(app: dict) -> dict:
         ia["subject"] = active["title"]
     if active.get("gmail_url"):
         ia["gmail_url"] = active["gmail_url"]
+    if active.get("message_id"):
+        ia["message_id"] = active["message_id"]
 
     if r_status in ("needs scheduling", "action required"):
         ia["needs_action"] = True
@@ -551,7 +815,27 @@ def process_interview_email_for_app(
     company = app.get("company", slug)
     role = app.get("role", "Role")
     scheduling_links = extract_scheduling_links(f"{subject}\n{body}")
-    asks_availability = detect_availability_request(f"{subject}\n{body}") or (len(scheduling_links) == 0)
+    meeting_join_links = _extract_meeting_join_links(f"{subject}\n{body}")
+    explicit_avail_req = detect_availability_request(f"{subject}\n{body}")
+    body_low = (body or "").lower()
+    has_confirmation_cue = any(
+        p in body_low
+        for p in (
+            "you are confirmed",
+            "confirmed for a",
+            "confirmed for your",
+            "interview confirmation",
+            "calendar invite",
+            "*schedule:*",
+            "has been scheduled",
+            "is scheduled for",
+            "invitation:",
+        )
+    )
+    is_confirmation_email = has_confirmation_cue and not explicit_avail_req
+    asks_availability = explicit_avail_req or (
+        len(scheduling_links) == 0 and len(meeting_join_links) == 0 and not has_confirmation_cue
+    )
 
     draft_reply = generate_availability_reply_draft(
         company=company,
@@ -575,20 +859,6 @@ def process_interview_email_for_app(
     latest_round_ts = max(((r.get("created_at") or "") for r in rounds), default="")
     is_older_email = bool(incoming_ts and latest_round_ts and incoming_ts <= latest_round_ts)
 
-    body_low = (body or "").lower()
-    meeting_join_links = _extract_meeting_join_links(f"{subject}\n{body}")
-    is_confirmation_email = any(
-        p in body_low for p in (
-            "you are confirmed",
-            "confirmed for a",
-            "interview confirmation",
-            "calendar invite",
-            "*schedule:*",
-            "has been scheduled",
-            "invitation:",
-        )
-    ) and not asks_availability
-
     is_new_round = (
         bool(rounds)
         and not is_older_email
@@ -610,6 +880,22 @@ def process_interview_email_for_app(
             scheduling_links=scheduling_links,
         )
 
+    clean_snip = _clean_email_snippet(body, 280)
+    interviewer_str = _extract_interviewer_from_body(body)
+    fmt_str = (
+        "MS Teams"
+        if any("teams.microsoft.com" in u.lower() for u in meeting_join_links)
+        else (
+            "Zoom"
+            if any("zoom.us" in u.lower() for u in meeting_join_links)
+            else (
+                "Google Meet"
+                if any("meet.google.com" in u.lower() for u in meeting_join_links)
+                else "Video / Phone"
+            )
+        )
+    )
+
     if is_new_round:
         new_num = len(rounds) + 1
         rounds.append({
@@ -618,11 +904,11 @@ def process_interview_email_for_app(
             "title": subject or f"Round {new_num} Interview",
             "status": "Needs Scheduling",
             "scheduled_datetime": "",
-            "format": "MS Teams" if any("teams.microsoft.com" in u for u in scheduling_links) else ("Video / Phone"),
+            "format": fmt_str if meeting_join_links else ("MS Teams" if any("teams.microsoft.com" in u for u in scheduling_links) else "Video / Phone"),
             "meeting_link": scheduling_links[0] if scheduling_links else "",
-            "interviewers": sender,
+            "interviewers": interviewer_str or sender,
             "prep": "",
-            "notes": (body or "").strip()[:280].replace("\r", " ").replace("\n", " "),
+            "notes": clean_snip,
             "message_id": message_id,
             "gmail_url": gmail_url,
             "created_at": timestamp or now_iso(),
@@ -635,7 +921,7 @@ def process_interview_email_for_app(
             "sender": sender,
             "sender_email": _extract_sender_email(sender),
             "subject": subject,
-            "snippet": (body or "").strip()[:280].replace("\r", " ").replace("\n", " "),
+            "snippet": clean_snip,
             "gmail_url": gmail_url,
             "scheduling_links": scheduling_links,
             "asks_for_availability": asks_availability,
@@ -644,30 +930,55 @@ def process_interview_email_for_app(
         }
         sync_interview_action_summary(app)
     elif is_confirmation_email:
-        confirmed_dt = existing_scheduled or _extract_confirmed_datetime(subject, body) or "Confirmed (see invite)"
+        confirmed_dt = _extract_confirmed_datetime(subject, body) or existing_scheduled or "Confirmed (see invite)"
         target_round = None
         for r in reversed(rounds):
-            if (r.get("status") or "").lower() in ("needs scheduling", "on hold"):
+            if (r.get("status") or "").lower() in ("needs scheduling", "action required", "on hold"):
                 target_round = r
                 break
-        if target_round is None and not rounds:
-            target_round = {
-                "id": "rnd-1-1",
-                "round": 1,
-                "title": subject or "Round 1 Interview",
-                "created_at": timestamp or now_iso(),
-            }
-            rounds.append(target_round)
+        if target_round is None:
+            latest_r = rounds[-1] if rounds else None
+            diff_meeting = bool(
+                latest_r
+                and meeting_join_links
+                and latest_r.get("meeting_link")
+                and latest_r.get("meeting_link") != meeting_join_links[0]
+            )
+            diff_dt = bool(
+                latest_r
+                and confirmed_dt
+                and latest_r.get("scheduled_datetime")
+                and latest_r.get("scheduled_datetime") != confirmed_dt
+            )
+            if latest_r is None or (latest_r.get("status") or "").lower() == "completed" or diff_meeting or diff_dt:
+                new_num = len(rounds) + 1
+                target_round = {
+                    "id": f"rnd-{new_num}-{uuid.uuid4().hex[:6]}",
+                    "round": new_num,
+                    "title": subject or f"Round {new_num} Interview",
+                    "created_at": timestamp or now_iso(),
+                }
+                rounds.append(target_round)
+            else:
+                target_round = latest_r
+
         if target_round is not None:
             target_round["status"] = "Scheduled"
             target_round["scheduled_datetime"] = confirmed_dt
             if meeting_join_links:
                 target_round["meeting_link"] = meeting_join_links[0]
-                if "teams.microsoft.com" in meeting_join_links[0]:
-                    target_round["format"] = "MS Teams"
+                target_round["format"] = fmt_str
+            if interviewer_str:
+                short_name = interviewer_str.split(",", 1)[0].strip()
+                target_round["interviewers"] = interviewer_str
+                target_round["title"] = f"Round {target_round.get('round') or len(rounds)} — Virtual Interview with {short_name}"
+            else:
+                target_round["interviewers"] = target_round.get("interviewers") or sender
+            target_round["notes"] = clean_snip or target_round.get("notes") or ""
             target_round["message_id"] = message_id
             target_round["gmail_url"] = gmail_url
             target_round["updated_at"] = now_iso()
+
         app["interview_action"] = {
             **existing_ia,
             "needs_action": False,
@@ -677,9 +988,9 @@ def process_interview_email_for_app(
             "sender": sender,
             "sender_email": _extract_sender_email(sender),
             "subject": subject,
-            "snippet": (body or "").strip()[:280].replace("\r", " ").replace("\n", " "),
+            "snippet": clean_snip,
             "gmail_url": gmail_url,
-            "scheduling_links": scheduling_links,
+            "scheduling_links": meeting_join_links or scheduling_links,
             "asks_for_availability": False,
             "prep_sheet_path": str(prep_path),
             "scheduled_datetime": confirmed_dt,
@@ -694,7 +1005,7 @@ def process_interview_email_for_app(
             "sender": sender,
             "sender_email": _extract_sender_email(sender),
             "subject": subject,
-            "snippet": (body or "").strip()[:280].replace("\r", " ").replace("\n", " "),
+            "snippet": clean_snip,
             "gmail_url": gmail_url,
             "scheduling_links": scheduling_links,
             "asks_for_availability": asks_availability,
@@ -709,8 +1020,8 @@ def process_interview_email_for_app(
             if (rounds[-1].get("status") or "").lower() == "on hold":
                 rounds[-1]["status"] = "Needs Scheduling"
                 rounds[-1]["updated_at"] = now_iso()
-                if gmail_url:
-                    rounds[-1]["gmail_url"] = gmail_url
+            if gmail_url:
+                rounds[-1]["gmail_url"] = gmail_url
             rounds[-1]["message_id"] = message_id or rounds[-1].get("message_id", "")
             if scheduling_links and not rounds[-1].get("meeting_link"):
                 rounds[-1]["meeting_link"] = scheduling_links[0]

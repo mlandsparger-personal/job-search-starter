@@ -23,6 +23,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 sys.path.insert(0, str(ROOT_DIR / "dashboard"))
 
+import interview_engine  # noqa: E402
 from build_docs import build_single_markdown  # noqa: E402
 from gmail_sync import (  # noqa: E402
     _extract_custom_job_domain_alias,
@@ -1683,6 +1684,138 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 del_res = passion_scout.delete_feedback_rule(rule["id"])
                 self.assertTrue(del_res["ok"])
                 self.assertEqual(len(passion_scout.load_scout_feedback()["rules"]), 0)
+
+    def test_expand_watchlist_custom_domain_never_dumps_unrelated_catalog_and_probes_explicit_companies(self) -> None:
+        custom_profile = {
+            "domains": [
+                {
+                    "id": "surfing-skateboarding",
+                    "name": "Surfing & Skateboarding",
+                    "keywords": ["surf", "skate", "apparel"],
+                    "weight": 4,
+                    "enabled": True,
+                }
+            ],
+            "watchlist": [],
+        }
+
+        def _fake_probe(ats: str, token: str) -> int:
+            if (ats, token) in {
+                ("workday", "vfc:wd5:vfc_careers"),
+                ("workday", "jdgroupnam:wd1:Shoe_Palace_Career_Site"),
+            }:
+                return 25
+            return 0
+
+        with (
+            mock.patch.object(passion_scout, "load_passion_profile", return_value=custom_profile),
+            mock.patch.object(passion_scout, "_ai_propose_watchlist_companies", return_value=[]),
+            mock.patch.object(passion_scout, "_probe_public_ats_board", side_effect=_fake_probe),
+        ):
+            res = passion_scout.agent_expand_watchlist(
+                "Vans, Powell Peralta, Shoe Palace, Stussy",
+                domain_id="surfing-skateboarding",
+            )
+
+        self.assertTrue(res["ok"])
+        companies = [c["company"] for c in res["candidates"]]
+        self.assertIn("VF Corp (Vans / The North Face)", companies)
+        self.assertIn("Shoe Palace (JD Group NA)", companies)
+        for unrelated in ("Datadog", "Grafana Labs", "Modern Animal", "Instructure", "Scholastic"):
+            self.assertNotIn(unrelated, companies)
+
+        unmatched_names = [u["company"] for u in res.get("unmatched_companies") or []]
+        self.assertIn("Powell Peralta", unmatched_names)
+        self.assertIn("Stussy", unmatched_names)
+        for u in res.get("unmatched_companies") or []:
+            self.assertTrue(u.get("reason"))
+
+    def test_interview_confirmation_email_updates_round_time_timezone_link_and_gmail_url(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apps_dir = root / "applications"
+            app_dir = apps_dir / "northstar-edtech-partner-engineer"
+            app_dir.mkdir(parents=True)
+            master_md = root / "master-resume.md"
+            master_md.write_text("# Jordan Taylor\nStaff Systems Engineer\n", encoding="utf-8")
+            (app_dir / "resume.md").write_text("# Jordan Taylor\nStaff Systems Engineer\n", encoding="utf-8")
+            (app_dir / "job-description.md").write_text("OneRoster, LTI, integration engineering.", encoding="utf-8")
+
+            email_body = (
+                "Hi Jordan,\n\n"
+                "You are confirmed for a Virtual Interview with Jordan Rivera, Sr. VP Strategy.\n"
+                "You will find the MS Teams link for the interview on your calendar.\n\n"
+                "*Schedule:*\n"
+                "12/9/2026\n\n"
+                "1:00 PM - 2:00 PM (EST America/New_York) with Jordan Rivera at "
+                "https://teams.microsoft.com/l/meetup-join/new-r3-meeting\n"
+            )
+            converted_mt = interview_engine._extract_confirmed_datetime(
+                "Northstar EdTech Virtual Interview (MS Teams)",
+                email_body,
+                target_tz_name="America/Denver",
+            )
+            self.assertEqual(converted_mt, "Wed, Dec 9, 2026 @ 11:00 AM - 12:00 PM MT (1:00 PM - 2:00 PM EST)")
+
+            tracker_state = {
+                "applications": [
+                    {
+                        "slug": "northstar-edtech-partner-engineer",
+                        "company": "Northstar EdTech",
+                        "role": "Partner Solutions Engineer",
+                        "status": "Interviewing",
+                        "interview_action": {
+                            "needs_action": False,
+                            "scheduled_datetime": "12/9/2026 1:00 PM - 2:00 PM (EST America/New_York)",
+                            "gmail_url": "https://mail.google.com/mail/u/0/#inbox/oldround2",
+                            "scheduling_links": ["http://calendly.com/stale-link"],
+                        },
+                        "interviews": [
+                            {"id": "r1", "round": 1, "status": "Completed", "scheduled_datetime": "Nov 18, 2026"},
+                            {"id": "r2", "round": 2, "status": "Completed", "scheduled_datetime": "Dec 1, 2026"},
+                            {
+                                "id": "r3",
+                                "round": 3,
+                                "status": "Needs Scheduling",
+                                "scheduled_datetime": "",
+                                "meeting_link": "http://calendly.com/stale-link",
+                                "gmail_url": "https://mail.google.com/mail/u/0/#inbox/oldround2",
+                                "message_id": "oldmsg2",
+                            },
+                        ],
+                    }
+                ]
+            }
+            saved_trackers = []
+
+            with (
+                mock.patch.object(interview_engine, "APPS_DIR", apps_dir),
+                mock.patch.object(interview_engine, "MASTER_MD_PATH", master_md),
+                mock.patch.object(interview_engine, "load_tracker", return_value=tracker_state),
+                mock.patch.object(interview_engine, "save_tracker", side_effect=lambda t: saved_trackers.append(t)),
+                mock.patch.object(interview_engine, "load_profile", return_value={}),
+            ):
+                ia = interview_engine.process_interview_email_for_app(
+                    slug="northstar-edtech-partner-engineer",
+                    subject="Northstar EdTech Virtual Interview (MS Teams)",
+                    sender="Recruiter <recruiting@example.org>",
+                    body=email_body,
+                    gmail_url="https://mail.google.com/mail/u/0/#inbox/newmsg999",
+                    timestamp="2026-12-07T16:14:59-07:00",
+                    message_id="newmsg999",
+                )
+
+            self.assertEqual(len(saved_trackers), 1)
+            r3 = tracker_state["applications"][0]["interviews"][2]
+            self.assertEqual(r3["status"], "Scheduled")
+            self.assertEqual(r3["meeting_link"], "https://teams.microsoft.com/l/meetup-join/new-r3-meeting")
+            self.assertEqual(r3["gmail_url"], "https://mail.google.com/mail/u/0/#inbox/newmsg999")
+            self.assertEqual(r3["format"], "MS Teams")
+            self.assertIn("Jordan Rivera", r3["interviewers"])
+            self.assertIn("Dec 9, 2026", r3["scheduled_datetime"])
+            self.assertFalse(ia["needs_action"])
+            self.assertEqual(ia["gmail_url"], "https://mail.google.com/mail/u/0/#inbox/newmsg999")
+            self.assertEqual(ia["scheduling_links"], ["https://teams.microsoft.com/l/meetup-join/new-r3-meeting"])
 
 
 if __name__ == "__main__":

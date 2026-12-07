@@ -4051,7 +4051,14 @@
 
       const extractDay = (dt) => {
         const m = (dt || "").match(/([A-Za-z]{3,9},?\s+)?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}/i);
-        return m ? m[0].trim() : "Upcoming";
+        if (m) return m[0].trim();
+        const mn = (dt || "").match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+        if (mn) {
+          const monthNames = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+          const mo = parseInt(mn[1], 10);
+          return `${monthNames[(mo - 1 + 12) % 12] || mo} ${parseInt(mn[2], 10)}`;
+        }
+        return "Upcoming";
       };
       const extractTime = (dt) => {
         const m = (dt || "").match(/@\s*(.+)$/);
@@ -4061,9 +4068,13 @@
       };
       const sortKey = (dt) => {
         const m = (dt || "").match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})/i);
-        if (!m) return 9999;
-        const months = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
-        return (months[m[1].slice(0,3).toLowerCase()] || 12) * 100 + parseInt(m[2], 10);
+        if (m) {
+          const months = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+          return (months[m[1].slice(0,3).toLowerCase()] || 12) * 100 + parseInt(m[2], 10);
+        }
+        const mn = (dt || "").match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+        if (mn) return parseInt(mn[1], 10) * 100 + parseInt(mn[2], 10);
+        return 9999;
       };
       items.sort((a, b) => sortKey(a.scheduled_datetime) - sortKey(b.scheduled_datetime));
 
@@ -6267,6 +6278,8 @@
       await saveScoutProfile(`Removed domain "${removed?.name || removed?.id || "Domain"}".`);
     }
 
+    let SCOUT_EXPAND_META = { interest: "", unmatched_companies: [], probed_count: 0 };
+
     async function runExpandWatchlist() {
       const inputEl = document.getElementById("expandInterestInput");
       const domainEl = document.getElementById("expandDomainSelect");
@@ -6296,6 +6309,11 @@
         const data = await res.json();
         if (data.ok) {
           SCOUT_EXPAND_RESULTS = Array.isArray(data.candidates) ? data.candidates : [];
+          SCOUT_EXPAND_META = {
+            interest,
+            unmatched_companies: Array.isArray(data.unmatched_companies) ? data.unmatched_companies : [],
+            probed_count: Number(data.probed_count || 0)
+          };
           renderExpandWatchlistResults();
           notify(`Found ${SCOUT_EXPAND_RESULTS.length} verified live ATS boards for "${interest}".`);
         } else {
@@ -6318,16 +6336,30 @@
     function renderExpandWatchlistResults() {
       const resultsEl = document.getElementById("expandWatchlistResults");
       if (!resultsEl) return;
+      const unmatched = (SCOUT_EXPAND_META && Array.isArray(SCOUT_EXPAND_META.unmatched_companies))
+        ? SCOUT_EXPAND_META.unmatched_companies
+        : [];
+      const unmatchedHtml = unmatched.length ? `
+        <div class="card-surface" style="display:flex;flex-direction:column;gap:5px;padding:9px 11px;border-left:3px solid var(--warn);background:var(--surface-sub);">
+          <div style="font-size:11.5px;font-weight:700;color:var(--warn);">Not Found on Public ATS APIs (${unmatched.length} of your listed brands)</div>
+          ${unmatched.map(u => `
+            <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.45;">
+              <strong style="color:var(--text);">${escapeHtml(u.company || "")}:</strong> ${escapeHtml(u.reason || "Uses a custom careers portal or LinkedIn.")}
+            </div>
+          `).join("")}
+        </div>
+      ` : "";
+
       if (!SCOUT_EXPAND_RESULTS.length) {
         resultsEl.style.display = "flex";
-        resultsEl.innerHTML = `<div style="font-size:12px;color:var(--muted);padding:6px 4px;">No verified live ATS boards found for that query. Try broader company types or add a board manually below.</div>`;
+        resultsEl.innerHTML = unmatchedHtml + `<div style="font-size:12px;color:var(--muted);padding:6px 4px;">No verified live public ATS boards found for "${escapeHtml(SCOUT_EXPAND_META.interest || "")}". Try parent companies or add a board manually below.</div>`;
         return;
       }
       resultsEl.style.display = "flex";
       const existing = getWatchlistArray();
       const existingKeys = new Set(existing.map(w => `${String(w.ats || "").toLowerCase()}:${String(w.token || "").toLowerCase()}`));
 
-      resultsEl.innerHTML = SCOUT_EXPAND_RESULTS.map((c, idx) => {
+      resultsEl.innerHTML = unmatchedHtml + SCOUT_EXPAND_RESULTS.map((c, idx) => {
         const ats = String(c.ats || "greenhouse").toLowerCase();
         const token = String(c.token || "").trim();
         const alreadyAdded = Boolean(c.already_in_watchlist) || existingKeys.has(`${ats}:${token.toLowerCase()}`);
@@ -7763,9 +7795,10 @@
 
       const isScheduled = !ia.needs_action && !!ia.scheduled_datetime;
       const activeRound = Array.isArray(meta.interviews)
-        ? (meta.interviews.find(r => (r.status || "").toLowerCase() === "scheduled") || meta.interviews[meta.interviews.length - 1])
+        ? ([...meta.interviews].reverse().find(r => (r.status || "").toLowerCase() === "scheduled") || meta.interviews[meta.interviews.length - 1])
         : null;
       const joinUrl = (activeRound && activeRound.meeting_link) || "";
+      const gmailUrl = (activeRound && activeRound.gmail_url) || ia.gmail_url || "";
       const schedLinks = isScheduled ? [] : (ia.scheduling_links || []).filter(u => !/teams\.microsoft\.com|zoom\.us\/j\/|meet\.google\.com/i.test(u));
       const bookingButtons = schedLinks.map(u =>
         `<button onclick="window.open('${u}', '_blank')">${uiIcon("calendar")} <span>Book Time (${u.includes('calendly') ? 'Calendly' : 'Scheduling Link'})</span></button>`
@@ -7795,7 +7828,7 @@
             ${bookingButtons}
             ${availButton}
             <button class="secondary" onclick="showAppSubtab('interview')">${uiIcon("file")} <span>Interview Prep</span></button>
-            ${ia.gmail_url ? `<button class="secondary" onclick="window.open('${ia.gmail_url}', '_blank')">${uiIcon("external")} <span>Open in Gmail</span></button>` : ""}
+            ${gmailUrl ? `<button class="secondary" onclick="window.open('${escapeHtml(gmailUrl)}', '_blank')">${uiIcon("external")} <span>Open in Gmail</span></button>` : ""}
           </div>
         </div>
         ${isScheduled ? "" : `
