@@ -1545,6 +1545,57 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertIn("Jordan Traceability & Change Controls", sb_after)
                 self.assertIn("rollback runbooks", sb_after)
 
+    def test_deep_bug_review_clean_and_open_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log_path = root / "server.log"
+            bugs_dir = root / "bugs"
+            manifest_path = bugs_dir / "bugs.json"
+            index_path = bugs_dir / "README.md"
+            review_path = bugs_dir / "LATEST-REVIEW.md"
+            state_path = root / "log_audit_state.json"
+
+            now_str = (
+                datetime.datetime.now(datetime.timezone.utc)
+                .astimezone()
+                .replace(microsecond=0)
+                .isoformat()
+            )
+            log_path.write_text(
+                f"[{now_str}] [Auto-Poller] Checked Gmail: 4 matched, 0 new\n",
+                encoding="utf-8",
+            )
+
+            with (
+                mock.patch.object(log_auditor, "LOG_PATH", log_path),
+                mock.patch.object(log_auditor, "BUGS_DIR", bugs_dir),
+                mock.patch.object(log_auditor, "BUGS_MANIFEST_PATH", manifest_path),
+                mock.patch.object(log_auditor, "BUGS_INDEX_PATH", index_path),
+                mock.patch.object(log_auditor, "BUGS_REVIEW_PATH", review_path),
+                mock.patch.object(log_auditor, "STATE_PATH", state_path),
+            ):
+                clean_res = log_auditor.run_deep_bug_review(run_ai=False, send_slack=False)
+                self.assertTrue(clean_res["ok"])
+                self.assertEqual(clean_res["open_count"], 0)
+                self.assertFalse(clean_res["used_ai"])
+                self.assertTrue(review_path.exists())
+                self.assertIn("`0`", review_path.read_text(encoding="utf-8"))
+
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        f"[{now_str}] Traceback (most recent call last):\n"
+                        '  File "/Users/tester/app/sync.py", line 18, in sync\n'
+                        "RuntimeError: Synthetic deep review error\n"
+                    )
+
+                open_res = log_auditor.run_deep_bug_review(run_ai=False, send_slack=False)
+                self.assertTrue(open_res["ok"])
+                self.assertEqual(open_res["open_count"], 1)
+                review_txt = review_path.read_text(encoding="utf-8")
+                self.assertIn("`1`", review_txt)
+                self.assertIn("BUG-", review_txt)
+                self.assertIn("dashboard/server.py", review_txt)
+
 
 if __name__ == "__main__":
     unittest.main()
