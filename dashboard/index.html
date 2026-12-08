@@ -2899,6 +2899,10 @@
                 <input type="checkbox" id="discoverIncludeBrowserScout" checked style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
                 <span>Live Browser Scout</span>
               </label>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);cursor:pointer;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-sub);white-space:nowrap;" title="Show roles you are already tracking or interviewing for in the pipeline">
+                <input type="checkbox" id="discoverShowTracked" onchange="renderDiscoveredJobs()" style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
+                <span id="discoverShowTrackedLabel">Show Tracked Roles</span>
+              </label>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button class="secondary" id="btnSendDigest" onclick="sendScoutDigestNow(false)" title="Send today's Passion Scout morning digest to Slack now">
@@ -5390,6 +5394,8 @@
       const queryFilter = ((document.getElementById("discoverQueryInput") && document.getElementById("discoverQueryInput").value) || "").trim().toLowerCase();
       const openBoardsEl = document.getElementById("discoverIncludeOpenBoards");
       const includeOpenBoards = openBoardsEl ? Boolean(openBoardsEl.checked) : true;
+      const showTrackedEl = document.getElementById("discoverShowTracked");
+      const showTracked = showTrackedEl ? Boolean(showTrackedEl.checked) : false;
 
       const badge = document.getElementById("discoverLastScanBadge");
       const scanTs = dj.scanned_at || dj.searched_at || "";
@@ -5498,19 +5504,60 @@
         return String(b.updated_at || b.posted_at || "").localeCompare(String(a.updated_at || a.posted_at || ""));
       });
 
+      const existingApps = (STATE.tracker && STATE.tracker.applications) || [];
+      const cleanRoleSlug = (r) => String(r || "")
+        .replace(/[\uE000-\uF8FF\uFFFD→➔➜➝➞▶▸►›»↗←↑↓]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/(?:\s*[-–—|·•:,]\s*|\s+)(?:apply(?:\s+(?:now|here|today))?|learn\s+more|read\s+more|view\s+(?:job|role|posting|details)|see\s+details)\s*[!.]*$/i, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "");
+      const normUrl = (u) => String(u || "").trim().toLowerCase().replace(/\/+$/, "");
+      const trackedUrls = new Set();
+      existingApps.forEach(a => {
+        const u1 = normUrl(a.job_url);
+        const u2 = normUrl(a.url);
+        if (u1) trackedUrls.add(u1);
+        if (u2) trackedUrls.add(u2);
+      });
+      const isJobTracked = (j) => {
+        if (j.already_tracked) return true;
+        const jUrl = normUrl(j.job_url || j.url);
+        if (jUrl && trackedUrls.has(jUrl)) return true;
+        const jComp = String(j.company || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+        const jRole = cleanRoleSlug(j.role);
+        return Boolean(jComp && jRole) && existingApps.some(a =>
+          String(a.company || "").toLowerCase().replace(/[^a-z0-9]+/g, "") === jComp &&
+          cleanRoleSlug(a.role) === jRole
+        );
+      };
+
+      const trackedMatchesCount = filtered.filter(isJobTracked).length;
+      const showTrackedLbl = document.getElementById("discoverShowTrackedLabel");
+      if (showTrackedLbl) {
+        showTrackedLbl.textContent = trackedMatchesCount > 0
+          ? (showTracked ? `Show Tracked Roles (${trackedMatchesCount})` : `Show Tracked Roles (${trackedMatchesCount} hidden)`)
+          : "Show Tracked Roles";
+      }
+      if (!showTracked) {
+        filtered = filtered.filter(j => !isJobTracked(j));
+      }
+
       const countLbl = document.getElementById("discoverCountLabel");
       if (countLbl) {
-        countLbl.textContent = `${filtered.length} matching positions (${allJobs.length} scanned)`;
+        const hiddenNote = !showTracked && trackedMatchesCount > 0 ? `, ${trackedMatchesCount} tracked hidden` : "";
+        countLbl.textContent = `${filtered.length} matching positions (${allJobs.length} scanned${hiddenNote})`;
       }
 
       const container = document.getElementById("discoveredJobsContainer");
       if (!container) return;
       if (!filtered.length) {
-        container.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">No cached positions match the active filters. Click <b>Run Passion Scout</b> (or press Enter) to scan live boards.</div>`;
+        container.innerHTML = (!showTracked && trackedMatchesCount > 0)
+          ? `<div style="padding:24px;text-align:center;color:var(--muted);">All ${trackedMatchesCount} matching positions are already in your Pipeline. Check <b>Show Tracked Roles</b> above to display them.</div>`
+          : `<div style="padding:24px;text-align:center;color:var(--muted);">No cached positions match the active filters. Click <b>Run Passion Scout</b> (or press Enter) to scan live boards.</div>`;
         return;
       }
 
-      const existingApps = (STATE.tracker && STATE.tracker.applications) || [];
       const domainNames = getDomainNameMap();
       const watchlistKeys = new Set(
         getWatchlistArray().map(w => `${String(w.ats || "").toLowerCase()}:${String(w.token || "").toLowerCase()}`)
@@ -5526,10 +5573,7 @@
         const jUrl = getSafeHttpUrl(j.url || j.job_url, `${j.company || ""} ${j.role || ""}`.trim());
         const jTrackLbl = j.track_label || j.recommended_track_label || j.recommended_track || "";
         const jPosted = j.updated_at || j.posted_at || "";
-        const alreadyTracked = j.already_tracked || existingApps.some(a =>
-          (a.company || "").toLowerCase() === (j.company || "").toLowerCase() &&
-          (a.role || "").toLowerCase() === (j.role || "").toLowerCase()
-        );
+        const alreadyTracked = isJobTracked(j);
         const fbState = j.feedback_state || (fbIndex[j.id] && fbIndex[j.id].action) || "";
         const isLiked = fbState === "like";
         const inPassionDomain = !isGeneralDomainId(j.domain_id) && Boolean(j.domain_name || domainNames[j.domain_id]);

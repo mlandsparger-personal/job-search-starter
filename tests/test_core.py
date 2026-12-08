@@ -2115,6 +2115,206 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertEqual(jobs[0]["ats"], "careers_page")
         self.assertTrue(jobs[0]["is_watchlist"])
 
+    def test_careers_page_clean_title_chrome_stripping_and_strict_detail_hrefs(self) -> None:
+        self.assertEqual(
+            passion_scout._clean_scraped_job_title("Partner Solutions Engineer Apply \uf061"),
+            "Partner Solutions Engineer",
+        )
+        self.assertEqual(
+            passion_scout._clean_scraped_job_title("Senior QA Lead - Apply Now →"),
+            "Senior QA Lead",
+        )
+        self.assertEqual(
+            passion_scout._clean_scraped_job_title("Staff SRE New"),
+            "Staff SRE",
+        )
+        self.assertEqual(
+            passion_scout._clean_scraped_job_title("New Grad SRE"),
+            "New Grad SRE",
+        )
+
+        noisy_html = """
+        <html><body>
+          <header><a href="/jobs/1111-header-trap">Header Director of Engineering</a></header>
+          <nav><a href="/jobs/2222-nav-trap">Nav Staff SRE</a></nav>
+          <footer><a href="/careers/3333-footer-trap">Footer QA Manager</a></footer>
+          <main>
+            <a href="/features/">40+ Integrations</a>
+            <a href="/integrations/">Integrations Get the most of your software</a>
+            <a href="/quality-policy">Quality Policy</a>
+            <a href="/community-support">Community Support</a>
+            <a href="https://support.example-edtech.org/hc/articles/1">Customer Support Lead</a>
+            <a href="/careers/benefits">Benefits &amp; Culture</a>
+            <a href="/search/jobs/in/il-illinois">Illinois Engineering Jobs</a>
+            <a href="/search/jobs?page=2">2</a>
+            <a href="/solutions/district-sync">K-12 Data Integrations Engineer Overview</a>
+            <a href="/job-description?gh_jid=6745072">Senior Site Reliability Engineer Apply \uf061</a>
+            <a href="https://recruiting.paylocity.com/Recruiting/Jobs/Details/334455">Partner Solutions Engineer Apply \uf061</a>
+            <a href="https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=1&amp;jobId=554433">QA Automation Engineer</a>
+            <a href="/jobs/18447954-technical-solution-architect">Technical Solution Architect - Apply Now</a>
+            <a href="/careers/creative-strategist/">Creative Strategist</a>
+          </main>
+        </body></html>
+        """
+        extracted = passion_scout._extract_jobs_from_careers_html(
+            noisy_html,
+            "https://www.example-edtech.org/careers/",
+            "Example EdTech",
+        )
+        titles = [j["title"] for j in extracted]
+        self.assertEqual(
+            titles,
+            [
+                "Senior Site Reliability Engineer",
+                "Partner Solutions Engineer",
+                "QA Automation Engineer",
+                "Technical Solution Architect",
+                "Creative Strategist",
+            ],
+        )
+
+    def test_find_job_board_cta_link_and_probe_hop(self) -> None:
+        landing_html = """
+        <html><head><title>Careers | Example EdTech</title></head><body>
+          <header><a href="/about/careers/">Careers</a></header>
+          <section>
+            <a href="/privacy-policy">Privacy Policy</a>
+            <a class="btn" href="https://careers.example-edtech.org/search/jobs">View Openings →</a>
+          </section>
+        </body></html>
+        """
+        cta = passion_scout._find_job_board_cta_link(landing_html, "https://www.example-edtech.org/about/careers/")
+        self.assertEqual(cta, "https://careers.example-edtech.org/search/jobs")
+
+        board_html = """
+        <html><head><title>Open Jobs</title></head><body>
+          <a href="/jobs/90123-director-solutions-architecture">Director, Solutions Architecture</a>
+          <a href="/search/jobs/in/ut-utah">Utah</a>
+        </body></html>
+        """
+
+        def _fake_fetch(url: str, timeout: float = 5.0):
+            if "www.example-edtech.org" in url:
+                return "https://www.example-edtech.org/about/careers/", landing_html, ""
+            if "careers.example-edtech.org" in url:
+                return "https://careers.example-edtech.org/search/jobs", board_html, ""
+            return "", "", ""
+
+        with mock.patch.object(passion_scout, "_fetch_careers_html_safe", side_effect=_fake_fetch):
+            reachable, count, final_url, _emb, jobs, _note = passion_scout._probe_careers_page_status(
+                "https://www.example-edtech.org/about/careers/",
+                allow_browser=False,
+            )
+        self.assertTrue(reachable)
+        self.assertEqual(count, 1)
+        self.assertEqual(final_url, "https://careers.example-edtech.org/search/jobs")
+        self.assertEqual([j["title"] for j in jobs], ["Director, Solutions Architecture"])
+
+    def test_agent_score_two_axis_marks_already_tracked_across_url_and_cta_title(self) -> None:
+        raw_jobs = [
+            {
+                "company": "Example EdTech",
+                "role": "Partner Solutions Engineer Apply \uf061",
+                "url": "https://recruiting.paylocity.com/Recruiting/Jobs/Details/334455/",
+                "job_url": "https://recruiting.paylocity.com/Recruiting/Jobs/Details/334455/",
+                "jd_text": "Lead EdTech OneRoster and SSO partner integrations, Python APIs, and QA automation.",
+                "location": "Remote",
+                "domain_id": "edtech-k12",
+                "is_watchlist": True,
+            },
+            {
+                "company": "Another EdTech",
+                "role": "Staff Site Reliability Engineer",
+                "url": "https://boards.greenhouse.io/anotheredtech/jobs/998877",
+                "job_url": "https://boards.greenhouse.io/anotheredtech/jobs/998877",
+                "jd_text": "Kubernetes, Terraform, Datadog SRE observability on AWS.",
+                "location": "Remote",
+                "domain_id": "edtech-k12",
+                "is_watchlist": True,
+            },
+        ]
+        existing_apps = [
+            {
+                "id": "example-edtech-partner-solutions",
+                "company": "Example EdTech",
+                "role": "Partner Solutions Engineer",
+                "url": "https://recruiting.paylocity.com/Recruiting/Jobs/Details/334455",
+                "job_url": "",
+                "status": "interviewing",
+            }
+        ]
+        scored = passion_scout.agent_score_two_axis(
+            raw_jobs,
+            passion_scout.DEFAULT_PASSION_PROFILE,
+            {},
+            existing_apps,
+        )
+        by_comp = {j["company"]: j for j in scored}
+        self.assertEqual(by_comp["Example EdTech"]["role"], "Partner Solutions Engineer")
+        self.assertTrue(by_comp["Example EdTech"]["already_tracked"])
+        self.assertFalse(by_comp["Another EdTech"]["already_tracked"])
+
+    def test_expand_watchlist_upgrades_careers_page_native_ats_and_autopop_requires_live_jobs(self) -> None:
+        passion_profile = {
+            "excluded_industries": [],
+            "domains": passion_scout.DEFAULT_PASSION_PROFILE["domains"],
+            "watchlist": [],
+        }
+        ai_items = [
+            {"company": "AlphaEd", "ats": "careers_page", "token": "https://alphaed.example.org/careers"},
+            {"company": "EmptyCareersCo", "ats": "careers_page", "token": "https://empty.example.org/careers"},
+        ]
+
+        def _fake_probe_cp(url: str, allow_browser: bool = False, timeout: float = 5.0):
+            if "alphaed" in url:
+                return True, 0, url, [("greenhouse", "alphaed")], [], ""
+            return True, 0, url, [], [], ""
+
+        with (
+            mock.patch.object(passion_scout, "load_passion_profile", return_value=passion_profile),
+            mock.patch.object(passion_scout, "_ai_propose_watchlist_companies", return_value=ai_items),
+            mock.patch.object(passion_scout, "_probe_careers_page_status", side_effect=_fake_probe_cp),
+            mock.patch.object(passion_scout, "_probe_public_ats_board", side_effect=lambda ats, tok: 14 if (ats, tok) == ("greenhouse", "alphaed") else 0),
+        ):
+            exp = passion_scout.agent_expand_watchlist(
+                "AlphaEd, EmptyCareersCo",
+                domain_id="edtech-k12",
+                probe_websites=False,
+            )
+
+        self.assertEqual(len(exp["candidates"]), 1)
+        self.assertEqual(exp["candidates"][0]["ats"], "greenhouse")
+        self.assertEqual(exp["candidates"][0]["token"], "alphaed")
+        self.assertEqual(exp["candidates"][0]["live_jobs"], 14)
+
+        zero_cp_profile = {
+            "search_preferences": {"target_roles": ["Staff SRE"]},
+            "passion_profile": {
+                "domains": [{"id": "edtech-k12", "name": "EdTech & K-12 SaaS", "keywords": ["edtech"], "weight": 5, "enabled": True}],
+                "watchlist": [],
+            },
+        }
+        with (
+            mock.patch.object(passion_scout, "load_profile", return_value=zero_cp_profile),
+            mock.patch.object(passion_scout, "save_profile"),
+            mock.patch.object(
+                passion_scout,
+                "agent_expand_watchlist",
+                return_value={
+                    "ok": True,
+                    "candidates": [
+                        {"company": "ZeroJobsCo", "ats": "careers_page", "token": "https://zero.example.org/careers", "live_jobs": 0},
+                        {"company": "LiveNativeCo", "ats": "ashby", "token": "livenative", "live_jobs": 5},
+                    ],
+                },
+            ),
+        ):
+            pop = passion_scout.agent_auto_populate_watchlists(max_per_domain=5, save_to_profile=False)
+
+        added_companies = [b["company"] for b in pop["added_boards"]]
+        self.assertNotIn("ZeroJobsCo", added_companies)
+        self.assertIn("LiveNativeCo", added_companies)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2498,32 +2498,141 @@ _BRAND_CAREERS_URL_MAP: Dict[str, str] = {
 
 _ROLE_TITLE_WORDS_RE = re.compile(
     r"\b(?:engineer|developer|manager|director|lead|architect|analyst|specialist|coordinator|"
-    r"qa|quality|sre|devops|reliability|implementation|integrations?|solutions|onboarding|"
-    r"product\s+(?:manager|owner|designer|engineer|director|lead|specialist|analyst)|"
+    r"strategist|consultant|advisor|qa|quality|sre|devops|reliability|implementation|integrations?|"
+    r"solutions|onboarding|product\s+(?:manager|owner|designer|engineer|director|lead|specialist|analyst)|"
     r"designer|administrator|technician|support|operations|scientist|recruiter|"
     r"counsel|accountant|marketing|sales)\b",
     re.I,
 )
 _BOILERPLATE_LINK_RE = re.compile(
-    r"^(?:careers?|jobs?|open\s+(?:roles|positions)|view\s+all(?:\s+jobs)?|see\s+careers?|"
+    r"^(?:careers?|jobs?|open\s+(?:roles|positions)|openings?|all\s+openings?|current\s+openings?|"
+    r"view\s+openings?|view\s+open\s+positions?|view\s+all(?:\s+jobs|\s+openings|\s+positions)?|"
+    r"see\s+(?:careers?|jobs?|openings?|all\s+openings?)|search\s+jobs?|"
+    r"explore\s+(?:careers?|jobs?|roles?|opportunities)|"
     r"join\s+(?:us|our\s+team)|apply(?:\s+here|\s+now)?|work\s+with\s+us|about(?:\s+us)?|"
     r"contact(?:\s+us)?|home|login|log\s+in|sign\s+in|privacy(?:\s+policy)?|"
-    r"terms(?:\s+of\s+use)?|cookie(?:\s+policy)?|faq|help|blog|news|product\s+updates?|product\s+videos?)$",
+    r"terms(?:\s+of\s+use)?|cookie(?:\s+policy)?|faq|help|support|docs|documentation|"
+    r"blog|news|product\s+updates?|product\s+videos?|our\s+culture|life\s+at\b.*|"
+    r"benefits(?:\s+&\s+perks)?|values|diversity.*|quality\s+policy|community\s+support|"
+    r"donations?|request\s+(?:a\s+)?demo|book\s+(?:a\s+)?demo|get\s+started|"
+    r"(?:\d+\+?\s+)?integrations?|next(?:\s+page)?|previous(?:\s+page)?|prev|\d+)$",
     re.I,
 )
-_JOB_HREF_PATH_RE = re.compile(
-    r"(?:/jobs?/[^/?#]{2,}|/careers?/[^/?#]{2,}|/positions?/[^/?#]{2,}|/openings?/[^/?#]{2,}|"
-    r"/Recruiting/Jobs/Details/|teamtailor\.com/jobs/|icims\.com/jobs/|oraclecloud\.com/.*/job/|"
-    r"jobId=|requisitionId=)",
+_CAREERS_SUBPAGE_SLUGS = {
+    "about", "all", "benefits", "benefits-and-perks", "browse", "campus", "category",
+    "categories", "culture", "deib", "department", "departments", "diversity",
+    "early-careers", "faq", "filter", "in", "inclusion", "index", "internships",
+    "internships-program", "life", "location", "locations", "openings", "opportunities",
+    "our-story", "our-team", "overview", "page", "positions", "search", "students",
+    "tag", "tags", "team", "teams", "values", "veterans", "why-us",
+}
+_ATS_DETAIL_HREF_RE = re.compile(
+    r"(?:[?&]gh_jid=\d+|"
+    r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io/[^/?#]+/jobs/\d+|"
+    r"jobs\.ashbyhq\.com/[^/?#]+/[0-9a-f-]{8,}|"
+    r"jobs(?:\.eu)?\.lever\.co/[^/?#]+/[0-9a-f-]{8,}|"
+    r"apply\.workable\.com/(?:[^/?#]+/)?j/[A-Z0-9]+|"
+    r"ats\.rippling\.com/[^/?#]+/jobs/[0-9a-f-]{8,}|"
+    r"(?:jobs|careers)\.smartrecruiters\.com/[^/?#]+/[0-9]+|"
+    r"\.bamboohr\.com/careers/\d+|"
+    r"recruiting\.paylocity\.com/Recruiting/Jobs/Details/[^/?#]+|"
+    r"workforcenow\.adp\.com/.*\bjobId=|"
+    r"\.myworkdayjobs\.com/.*/job/|"
+    r"teamtailor\.com/jobs/\d+|"
+    r"icims\.com/jobs/\d+|"
+    r"oraclecloud\.com/.*/job/\d+|"
+    r"[?&](?:jobId|requisitionId|opportunityId)=[^&#]+)",
+    re.I,
+)
+_SAMESITE_JOB_PATH_RE = re.compile(
+    r"^/(?:jobs?|careers?|positions?|openings?)/([^/?#]{2,})(?:/([^/?#]{2,}))?(?:/([^/?#]{2,}))?/?$",
     re.I,
 )
 _BAD_HREF_RE = re.compile(
     r"(?:privacy|terms|cookie|gdpr|accessibility|linkedin\.com|twitter\.com|x\.com|"
     r"facebook\.com|instagram\.com|youtube\.com|tiktok\.com|vimeo\.com|wistia\.com|loom\.com|"
-    r"spotify\.com|play\.google\.com|apps\.apple\.com|/product-update|/blog/|/news/|/press/|"
-    r"/resources/|/pricing|mailto:|tel:|javascript:)",
+    r"spotify\.com|play\.google\.com|apps\.apple\.com|mailto:|tel:|javascript:|"
+    r"https?://(?:support|docs|help|homesupport|community|status|staging|learn|training)\.|"
+    r"/(?:product-updates?|products?|features?|integrations?|solutions?|who-we-serve|"
+    r"donations?|community[-_]support|policy|privacy-policy|support|docs|training|events?|"
+    r"webinars?|case-stud(?:y|ies)|customers?|partners?|blog|news|press|resources?|pricing)(?:/|[?#]|$)|"
+    r"/search/jobs/in/|[?&]page=\d+)",
     re.I,
 )
+_JOB_BOARD_CTA_TEXT_RE = re.compile(
+    r"^(?:view\s+(?:all\s+)?(?:openings?|open\s+(?:positions?|roles?)|jobs?|careers?)|"
+    r"see\s+(?:all\s+)?(?:openings?|open\s+(?:positions?|roles?)|jobs?)|"
+    r"search\s+(?:all\s+)?(?:jobs?|openings?|positions?|roles?)|"
+    r"explore\s+(?:all\s+)?(?:openings?|open\s+(?:positions?|roles?)|jobs?|opportunities)|"
+    r"browse\s+(?:all\s+)?(?:openings?|jobs?|positions?)|"
+    r"open\s+(?:positions?|roles?|jobs?)|current\s+openings?|all\s+openings?)$",
+    re.I,
+)
+
+
+def _clean_scraped_job_title(title: str) -> str:
+    """Strip FontAwesome/PUA glyphs, decorative arrows, and trailing CTA suffixes from scraped titles."""
+    t = re.sub(r"[\ue000-\uf8ff\ufffd]", " ", str(title or ""))
+    t = re.sub(r"[→➔➜➝➞▶▸►›»↗←↑↓]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    while t:
+        cleaned = re.sub(
+            r"(?:\s*[-–—|·•:,]\s*|\s+)(?:apply(?:\s+(?:now|here|today))?|learn\s+more|read\s+more|view\s+(?:job|role|posting|details)|see\s+details)\s*[!.]*$",
+            "",
+            t,
+            flags=re.I,
+        ).strip()
+        if cleaned == t:
+            cleaned_new = re.sub(
+                r"(?:\s*[-–—|·•:,]\s*|\s+)new!?$",
+                "",
+                t,
+                flags=re.I,
+            ).strip()
+            if cleaned_new != t and len(cleaned_new.split()) >= 2:
+                cleaned = cleaned_new
+        if cleaned == t:
+            break
+        t = cleaned
+    return re.sub(r"[\s\-–—|·•:,]+$", "", t).strip()
+
+
+def _strip_chrome_html(html: str) -> str:
+    """Remove script/style/noscript and layout chrome (header, nav, footer, aside) before Tier 3 link scanning."""
+    if not html:
+        return ""
+    return re.sub(
+        r"<(script|style|noscript|header|nav|footer|aside)\b[^>]*>.*?</\1>",
+        " ",
+        html,
+        flags=re.I | re.S,
+    )
+
+
+def _is_valid_job_candidate(title: str, url: str) -> bool:
+    """Validate that a scraped anchor link represents a concrete job posting rather than nav/marketing/facet chrome."""
+    t = _clean_scraped_job_title(title)
+    if not t or len(t) < 4 or len(t) > 120 or len(t.split()) > 14 or _BOILERPLATE_LINK_RE.fullmatch(t):
+        return False
+    u = str(url or "").strip()
+    if not u or _BAD_HREF_RE.search(u) or not _is_valid_ats_token(u, ats="careers_page"):
+        return False
+    if _ATS_DETAIL_HREF_RE.search(u):
+        return True
+    try:
+        path = urllib.parse.urlparse(u).path or ""
+    except Exception:
+        return False
+    m = _SAMESITE_JOB_PATH_RE.match(path)
+    if not m:
+        return False
+    segs = [s.lower().strip("/") for s in m.groups() if s]
+    if not segs or any(s in _CAREERS_SUBPAGE_SLUGS for s in segs):
+        return False
+    has_id = bool(re.search(r"\d{4,}|[0-9a-f]{8}-[0-9a-f]{4}", path, re.I))
+    path_words = path.replace("-", " ").replace("_", " ")
+    has_role = bool(_ROLE_TITLE_WORDS_RE.search(t)) or bool(_ROLE_TITLE_WORDS_RE.search(path_words))
+    return has_id or (has_role and len(t.split()) >= 2)
 
 
 def _extract_ats_links_from_html_or_url(text: str, final_url: str = "") -> Tuple[List[Tuple[str, str]], str]:
@@ -2602,6 +2711,49 @@ def _find_careers_link_in_html(html: str, base_url: str) -> str:
         if anchor in ("careers", "jobs", "open positions", "join our team", "join us", "we're hiring"):
             score += 4
         elif "career" in anchor or "job" in anchor:
+            score += 2
+        if score > best_score:
+            best_score = score
+            best_url = resolved
+    return best_url
+
+
+def _find_job_board_cta_link(html: str, base_url: str) -> str:
+    """Locate a dedicated job-board CTA link (e.g., 'View Openings' -> careers.company.com/search/jobs) on a careers landing page."""
+    if not html or not base_url:
+        return ""
+    try:
+        base_parsed = urllib.parse.urlparse(base_url)
+        base_key = (base_parsed.netloc.lower(), base_parsed.path.rstrip("/").lower())
+    except Exception:
+        base_key = ("", "")
+    best_score = 0
+    best_url = ""
+    for m in re.finditer(r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", html, re.I | re.S):
+        href = (m.group(1) or "").strip()
+        if not href or href.startswith("#") or _BAD_HREF_RE.search(href):
+            continue
+        raw_text = re.sub(r"[\ue000-\uf8ff→➔➜➝➞▶▸►›»↗]+", " ", _strip_html(m.group(2) or ""))
+        anchor = re.sub(r"\s+", " ", raw_text).strip()
+        if not anchor or not _JOB_BOARD_CTA_TEXT_RE.fullmatch(anchor):
+            continue
+        try:
+            resolved = urllib.parse.urljoin(base_url, href).split("#", 1)[0].strip()
+            parsed = urllib.parse.urlparse(resolved)
+        except Exception:
+            continue
+        if (parsed.netloc.lower(), parsed.path.rstrip("/").lower()) == base_key:
+            continue
+        if _BAD_HREF_RE.search(resolved) or not _is_valid_ats_token(resolved, ats="careers_page"):
+            continue
+        host_low = parsed.netloc.lower()
+        path_low = (parsed.path or "").lower()
+        score = 2
+        if host_low.startswith(("careers.", "jobs.")):
+            score += 6
+        if re.search(r"/(?:search/jobs|openings?|positions?|jobs|careers)/?$", path_low):
+            score += 4
+        if host_low != base_key[0]:
             score += 2
         if score > best_score:
             best_score = score
@@ -2699,9 +2851,11 @@ def _extract_jobs_from_careers_html(html: str, page_url: str, company: str = "")
     seen: Set[Tuple[str, str]] = set()
 
     def _add(item: dict) -> None:
-        t = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()
+        t = _clean_scraped_job_title(str(item.get("title") or ""))
         u = _sanitize_http_url(str(item.get("url") or page_url)) or page_url
         if not t or len(t) < 3 or len(t) > 140 or _BOILERPLATE_LINK_RE.fullmatch(t):
+            return
+        if _BAD_HREF_RE.search(u):
             return
         k = (t.lower(), u.lower())
         if k in seen:
@@ -2757,32 +2911,19 @@ def _extract_jobs_from_careers_html(html: str, page_url: str, company: str = "")
     for item in _extract_jsonld_job_postings(html, page_url):
         _add(item)
 
-    # Tier 3: Static HTML anchor links representing real job postings
-    on_careers_page = _is_careers_url_or_page(page_url, html)
-    for m in re.finditer(r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", html, re.I | re.S):
+    # Tier 3: Static HTML anchor links outside layout chrome representing real job postings
+    body_html = _strip_chrome_html(html)
+    for m in re.finditer(r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", body_html, re.I | re.S):
         if len(jobs) >= 40:
             break
         href = (m.group(1) or "").strip()
         if not href or href.startswith("#") or _BAD_HREF_RE.search(href):
             continue
-        text = re.sub(r"\s+", " ", _strip_html(m.group(2) or "")).strip()
-        if not text or len(text) < 4 or len(text) > 100 or _BOILERPLATE_LINK_RE.fullmatch(text):
-            continue
-        word_count = len(text.split())
-        if word_count > 14:
-            continue
-        href_is_job = bool(_JOB_HREF_PATH_RE.search(href))
-        title_is_role = bool(_ROLE_TITLE_WORDS_RE.search(text)) and word_count >= 2
-        if not (href_is_job or (on_careers_page and title_is_role)):
-            continue
-        if not href_is_job and re.fullmatch(r"https?://[^/]+/(?:about|contact|blog|news|products?|services?|team|pricing)/?", href, re.I):
+        text = _clean_scraped_job_title(_strip_html(m.group(2) or ""))
+        if not text:
             continue
         resolved = urllib.parse.urljoin(page_url, href).split("#", 1)[0].strip()
-        if _BAD_HREF_RE.search(resolved) or not _is_valid_ats_token(resolved, ats="careers_page"):
-            continue
-        # Reject directory-level nav hrefs unless anchor itself is clearly a concrete role title
-        path_only = urllib.parse.urlparse(resolved).path.rstrip("/").lower()
-        if path_only in ("", "/careers", "/career", "/jobs", "/job", "/about", "/contact", "/blog") and not title_is_role:
+        if not _is_valid_job_candidate(text, resolved):
             continue
         _add({"title": text, "url": resolved, "location": "", "snippet": "", "salary_range": "", "posted_at": ""})
 
@@ -2912,34 +3053,55 @@ def _probe_careers_page_status(
     if not final_url or not body:
         return False, 0, "", [], [], fetch_note
 
+    def _follow_paylocity(cur_body: str, cur_url: str, cur_emb: List[Tuple[str, str]]):
+        m_pay = _PAYLOCITY_BOARD_URL_RE.search(cur_body)
+        if m_pay and "paylocity.com" not in cur_url.lower():
+            pay_final, pay_body, _pay_note = _fetch_careers_html_safe(m_pay.group(0), timeout=timeout)
+            if pay_final and pay_body:
+                pay_jobs = _extract_jobs_from_careers_html(pay_body, pay_final)
+                return True, len(pay_jobs), pay_final, cur_emb, pay_jobs, "Paylocity Recruiting portal"
+        return None
+
     embedded_ats, portal_note = _extract_ats_links_from_html_or_url(body, final_url=final_url)
     jobs = _extract_jobs_from_careers_html(body, final_url)
 
-    # Check if this page points directly to a Paylocity All-Jobs board URL
-    m_pay = _PAYLOCITY_BOARD_URL_RE.search(body)
-    if m_pay and "paylocity.com" not in final_url.lower():
-        pay_final, pay_body, pay_note = _fetch_careers_html_safe(m_pay.group(0), timeout=timeout)
-        if pay_final and pay_body:
-            pay_jobs = _extract_jobs_from_careers_html(pay_body, pay_final)
-            return True, len(pay_jobs), pay_final, embedded_ats, pay_jobs, "Paylocity Recruiting portal"
+    pay_hit = _follow_paylocity(body, final_url, embedded_ats)
+    if pay_hit:
+        return pay_hit
 
-    # Follow 1 homepage -> careers/jobs link hop if still at root homepage with no jobs
-    if not jobs and not embedded_ats and not _is_careers_url_or_page(final_url, body):
-        hop_url = _find_careers_link_in_html(body, final_url)
-        if hop_url and hop_url.rstrip("/") != final_url.rstrip("/"):
-            h_final, h_body, _ = _fetch_careers_html_safe(hop_url, timeout=timeout)
-            if h_final and h_body:
-                final_url, body = h_final, h_body
-                embedded_ats, h_portal = _extract_ats_links_from_html_or_url(body, final_url=final_url)
-                if h_portal and not portal_note:
-                    portal_note = h_portal
-                jobs = _extract_jobs_from_careers_html(body, final_url)
-                m_pay2 = _PAYLOCITY_BOARD_URL_RE.search(body)
-                if m_pay2 and "paylocity.com" not in final_url.lower():
-                    p2_final, p2_body, _ = _fetch_careers_html_safe(m_pay2.group(0), timeout=timeout)
-                    if p2_final and p2_body:
-                        p2_jobs = _extract_jobs_from_careers_html(p2_body, p2_final)
-                        return True, len(p2_jobs), p2_final, embedded_ats, p2_jobs, "Paylocity Recruiting portal"
+    # Follow up to 1 hop: homepage -> careers page, or careers landing page -> dedicated job-board CTA
+    hop_url = ""
+    if not jobs and not embedded_ats:
+        if not _is_careers_url_or_page(final_url, body):
+            hop_url = _find_careers_link_in_html(body, final_url)
+        else:
+            hop_url = _find_job_board_cta_link(body, final_url)
+
+    if hop_url and hop_url.rstrip("/") != final_url.rstrip("/"):
+        h_final, h_body, _ = _fetch_careers_html_safe(hop_url, timeout=timeout)
+        if h_final and h_body:
+            final_url, body = h_final, h_body
+            embedded_ats, h_portal = _extract_ats_links_from_html_or_url(body, final_url=final_url)
+            if h_portal and not portal_note:
+                portal_note = h_portal
+            jobs = _extract_jobs_from_careers_html(body, final_url)
+            pay_hit2 = _follow_paylocity(body, final_url, embedded_ats)
+            if pay_hit2:
+                return pay_hit2
+            # If homepage landed on a careers overview page that itself links to a dedicated job-board CTA, follow 1 CTA hop
+            if not jobs and not embedded_ats and _is_careers_url_or_page(final_url, body):
+                cta2 = _find_job_board_cta_link(body, final_url)
+                if cta2 and cta2.rstrip("/") != final_url.rstrip("/"):
+                    c2_final, c2_body, _ = _fetch_careers_html_safe(cta2, timeout=timeout)
+                    if c2_final and c2_body:
+                        final_url, body = c2_final, c2_body
+                        embedded_ats, c2_portal = _extract_ats_links_from_html_or_url(body, final_url=final_url)
+                        if c2_portal and not portal_note:
+                            portal_note = c2_portal
+                        jobs = _extract_jobs_from_careers_html(body, final_url)
+                        pay_hit3 = _follow_paylocity(body, final_url, embedded_ats)
+                        if pay_hit3:
+                            return pay_hit3
 
     is_careers = bool(embedded_ats or jobs or _is_careers_url_or_page(final_url, body))
     if is_careers and not jobs and not embedded_ats and allow_browser and "window.pageData" not in body:
@@ -2955,18 +3117,29 @@ def _probe_careers_page_status(
                 embedded_ats = b_emb
             if b_portal and not portal_note:
                 portal_note = b_portal
+            seen_b: Set[Tuple[str, str]] = set()
             for bj in entry.get("jobs") or []:
-                if isinstance(bj, dict) and str(bj.get("title") or "").strip():
-                    jobs.append(
-                        {
-                            "title": str(bj.get("title") or "").strip(),
-                            "url": _sanitize_http_url(str(bj.get("url") or b_final)) or b_final,
-                            "location": str(bj.get("location") or "").strip(),
-                            "snippet": str(bj.get("snippet") or "").strip()[:1500],
-                            "salary_range": extract_salary_from_text(str(bj.get("snippet") or "")),
-                            "posted_at": "",
-                        }
-                    )
+                if not isinstance(bj, dict):
+                    continue
+                b_title = _clean_scraped_job_title(str(bj.get("title") or ""))
+                b_url = _sanitize_http_url(str(bj.get("url") or "")) or ""
+                if not b_title or not b_url or not _is_valid_job_candidate(b_title, b_url):
+                    continue
+                b_key = (b_title.lower(), b_url.lower())
+                if b_key in seen_b:
+                    continue
+                seen_b.add(b_key)
+                snip = str(bj.get("snippet") or "").strip()[:1500]
+                jobs.append(
+                    {
+                        "title": b_title,
+                        "url": b_url,
+                        "location": str(bj.get("location") or "").strip(),
+                        "snippet": snip,
+                        "salary_range": extract_salary_from_text(snip),
+                        "posted_at": "",
+                    }
+                )
             final_url = b_final
 
     return is_careers, len(jobs), final_url, embedded_ats, jobs[:40], portal_note
@@ -3338,11 +3511,15 @@ def agent_score_two_axis(
     # Tracked applications lookup
     existing_apps = existing_apps or []
     tracked_urls = {
-        (a.get("job_url") or "").strip().lower()
+        u.strip().lower().rstrip("/")
         for a in existing_apps
-        if a.get("job_url")
+        for u in (a.get("job_url"), a.get("url"))
+        if isinstance(u, str) and u.strip()
     }
     tracked_keys = {
+        (slugify(a.get("company") or ""), slugify(_clean_scraped_job_title(a.get("role") or "")))
+        for a in existing_apps
+    } | {
         (slugify(a.get("company") or ""), slugify(a.get("role") or ""))
         for a in existing_apps
     }
@@ -3359,13 +3536,15 @@ def agent_score_two_axis(
     for raw in raw_jobs or []:
         job = dict(raw)
         company = _clean_company_name(job.get("company") or "")
-        role = (job.get("role") or "").strip()
+        raw_role = (job.get("role") or "").strip()
+        role = _clean_scraped_job_title(raw_role) or raw_role
         jd_text = (job.get("jd_text") or "").strip()
         job_url = _sanitize_http_url(job.get("job_url") or job.get("url") or "")
         if not role and not company:
             continue
 
         comp_role = (slugify(company), slugify(role))
+        raw_comp_role = (slugify(company), slugify(raw_role))
         jid = str(job.get("id") or f"scout-{_stable_id_hash(f'{company}:{role}:{job_url}')}")
         if jid in seen_ids:
             continue
@@ -3374,7 +3553,7 @@ def agent_score_two_axis(
         # 1. Dismissed & active snoozed filtering
         if jid in dismissed_ids or jid in active_snoozed_ids:
             continue
-        if comp_role in dismissed_comp_roles:
+        if comp_role in dismissed_comp_roles or raw_comp_role in dismissed_comp_roles:
             continue
 
         # 2. Hard excluded industries check (gambling, betting, sportsbook, casino, etc.)
@@ -3484,9 +3663,11 @@ def agent_score_two_axis(
         priority_score = max(0, base_priority - pref_penalty)
         pref_note = rule_eval["matched_rules"][0] if rule_eval["matched_rules"] else ""
 
+        clean_job_url = (job_url or "").strip().lower().rstrip("/")
         already_tracked = (
-            (bool(job_url) and job_url.lower() in tracked_urls)
+            (bool(clean_job_url) and clean_job_url in tracked_urls)
             or (comp_role in tracked_keys)
+            or (raw_comp_role in tracked_keys)
         )
 
         track_label = TRACK_LABELS.get(best_track, best_track)
@@ -4147,24 +4328,51 @@ def agent_expand_watchlist(
         if len(unique_proposals) >= 220:
             break
 
+    def _probe_watchlist_proposal(p: dict) -> Tuple[str, str, int, str]:
+        p_ats = p["ats"]
+        p_tok = p["token"]
+        p_note = str(p.get("note") or "")
+        if p_ats == "careers_page":
+            reachable, job_count, final_url, embedded_ats, _jobs, note = _probe_careers_page_status(
+                p_tok,
+                allow_browser=False,
+            )
+            if embedded_ats:
+                for nat_ats, nat_tok in embedded_ats[:3]:
+                    nat_count = _probe_public_ats_board(nat_ats, nat_tok)
+                    if nat_count > 0:
+                        return (
+                            nat_ats,
+                            nat_tok,
+                            nat_count,
+                            f"Discovered native {nat_ats} board from {p.get('company') or nat_tok} careers page",
+                        )
+            if reachable and job_count > 0:
+                eff_tok = final_url or p_tok
+                if _is_valid_ats_token(eff_tok, ats="careers_page"):
+                    return "careers_page", eff_tok, job_count, note or p_note
+            return p_ats, p_tok, 0, p_note
+        return p_ats, p_tok, _probe_public_ats_board(p_ats, p_tok), p_note
+
     candidates: List[dict] = []
     candidate_pairs: Set[Tuple[str, str]] = set()
     if unique_proposals:
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
             futs = {
-                pool.submit(_probe_public_ats_board, p["ats"], p["token"]): p
+                pool.submit(_probe_watchlist_proposal, p): p
                 for p in unique_proposals
             }
             for fut in concurrent.futures.as_completed(futs):
                 p = futs[fut]
                 try:
-                    live_count = int(fut.result() or 0)
+                    eff_ats, eff_tok, live_count, eff_note = fut.result()
+                    live_count = int(live_count or 0)
                 except Exception:
-                    live_count = 0
+                    eff_ats, eff_tok, live_count, eff_note = p["ats"], p["token"], 0, str(p.get("note") or "")
                 if live_count <= 0:
                     continue
                 comp_name = str(p["company"] or "")
-                note_txt = str(p.get("note") or "")
+                note_txt = str(eff_note or p.get("note") or "")
                 if _is_excluded_industry(comp_name, "", note_txt, excluded_industries):
                     continue
                 req_brand = str(p.get("requested_brand") or "")
@@ -4173,24 +4381,26 @@ def agent_expand_watchlist(
                     for b in requested_companies:
                         b_low = b.lower()
                         if b_low in c_low or (
-                            _BRAND_PARENT_ATS_MAP.get(b_low, {}).get("token", "").lower() == p["token"].lower()
+                            _BRAND_PARENT_ATS_MAP.get(b_low, {}).get("token", "").lower() == eff_tok.lower()
                         ):
                             req_brand = b
                             break
-                pair = (p["ats"], p["token"].lower())
+                pair = (eff_ats, eff_tok.lower())
+                if pair in candidate_pairs:
+                    continue
                 candidate_pairs.add(pair)
                 cand_item = {
                     "company": comp_name,
-                    "ats": p["ats"],
-                    "token": p["token"],
+                    "ats": eff_ats,
+                    "token": eff_tok,
                     "live_jobs": live_count,
                     "domain_id": resolved_domain,
                     "note": note_txt,
                     "matched_requested": req_brand,
                     "already_in_watchlist": pair in existing_keys,
                 }
-                if p["ats"] == "careers_page":
-                    cand_item["board_url"] = p["token"]
+                if eff_ats == "careers_page":
+                    cand_item["board_url"] = eff_tok
                     cand_item["careers_page_verified"] = True
                 candidates.append(cand_item)
 
@@ -4493,6 +4703,8 @@ def agent_auto_populate_watchlists(
                 continue
             if ats == "careers_page" and comp_norm and comp_norm in existing_native_companies:
                 skipped_existing += 1
+                continue
+            if ats == "careers_page" and int(c.get("live_jobs") or 0) <= 0:
                 continue
             if len(added_for_domain) >= per_dom_cap:
                 continue

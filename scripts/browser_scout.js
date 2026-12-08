@@ -729,10 +729,52 @@ async function scanCareersUrl(context, rawUrl, deadlineAt) {
 
     const extracted = await page.evaluate(() => {
       const atsRe = /(?:myworkdayjobs\.com|(?:job-)?boards(?:\.eu)?\.greenhouse\.io|jobs\.ashbyhq\.com|jobs(?:\.eu)?\.lever\.co|apply\.workable\.com|ats\.rippling\.com|(?:jobs|careers)\.smartrecruiters\.com|\.bamboohr\.com\/(?:careers|jobs)|recruiting\.paylocity\.com\/recruiting\/jobs\/All\/)/i;
-      const roleWordRe = /\b(?:engineer|developer|manager|director|lead|architect|analyst|specialist|coordinator|qa|quality|sre|devops|reliability|implementation|integrations?|solutions|onboarding|product\s+(?:manager|owner|designer|engineer|director|lead|specialist|analyst)|designer|administrator|technician|support|operations|scientist|recruiter|counsel|accountant|marketing|sales)\b/i;
-      const boilerplateRe = /^(?:careers?|jobs?|open\s+(?:roles|positions)|view\s+all(?:\s+jobs)?|see\s+careers?|join\s+(?:us|our\s+team)|apply(?:\s+here|\s+now)?|work\s+with\s+us|about(?:\s+us)?|contact(?:\s+us)?|home|login|log\s+in|sign\s+in|privacy(?:\s+policy)?|terms|cookie(?:\s+policy)?|faq|help|blog|news|product\s+updates?|product\s+videos?)$/i;
-      const badHrefRe = /(?:privacy|terms|cookie|gdpr|accessibility|linkedin\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|tiktok\.com|vimeo\.com|wistia\.com|loom\.com|spotify\.com|play\.google\.com|apps\.apple\.com|\/product-update|\/blog\/|\/news\/|\/press\/|\/resources\/|\/pricing|mailto:|tel:|javascript:)/i;
-      const jobPathRe = /(?:\bjobs?\/[^/?#]{2,}|\bcareers?\/[^/?#]{2,}|\bpositions?\/[^/?#]{2,}|\bopenings?\/[^/?#]{2,}|Recruiting\/Jobs\/Details\/|teamtailor\.com\/jobs\/|jobId=|requisitionId=)/i;
+      const roleWordRe = /\b(?:engineer|developer|manager|director|lead|architect|analyst|specialist|coordinator|strategist|consultant|advisor|qa|quality|sre|devops|reliability|implementation|integrations?|solutions|onboarding|product\s+(?:manager|owner|designer|engineer|director|lead|specialist|analyst)|designer|administrator|technician|support|operations|scientist|recruiter|counsel|accountant|marketing|sales)\b/i;
+      const boilerplateRe = /^(?:careers?|jobs?|open\s+(?:roles|positions)|openings?|all\s+openings?|current\s+openings?|view\s+openings?|view\s+open\s+positions?|view\s+all(?:\s+jobs|\s+openings|\s+positions)?|see\s+(?:careers?|jobs?|openings?|all\s+openings?)|search\s+jobs?|explore\s+(?:careers?|jobs?|roles?|opportunities)|join\s+(?:us|our\s+team)|apply(?:\s+here|\s+now)?|work\s+with\s+us|about(?:\s+us)?|contact(?:\s+us)?|home|login|log\s+in|sign\s+in|privacy(?:\s+policy)?|terms(?:\s+of\s+use)?|cookie(?:\s+policy)?|faq|help|support|docs|documentation|blog|news|product\s+updates?|product\s+videos?|our\s+culture|life\s+at\b.*|benefits(?:\s+&\s+perks)?|values|diversity.*|quality\s+policy|community\s+support|donations?|request\s+(?:a\s+)?demo|book\s+(?:a\s+)?demo|get\s+started|(?:\d+\+?\s+)?integrations?|next(?:\s+page)?|previous(?:\s+page)?|prev|\d+)$/i;
+      const badHrefRe = /(?:privacy|terms|cookie|gdpr|accessibility|linkedin\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|tiktok\.com|vimeo\.com|wistia\.com|loom\.com|spotify\.com|play\.google\.com|apps\.apple\.com|mailto:|tel:|javascript:|https?:\/\/(?:support|docs|help|homesupport|community|status|staging|learn|training)\.|\/(?:product-updates?|products?|features?|integrations?|solutions?|who-we-serve|donations?|community[-_]support|policy|privacy-policy|support|docs|training|events?|webinars?|case-stud(?:y|ies)|customers?|partners?|blog|news|press|resources?|pricing)(?:\/|[?#]|$)|\/search\/jobs\/in\/|[?&]page=\d+)/i;
+      const atsDetailRe = /(?:[?&]gh_jid=\d+|(?:job-)?boards(?:\.eu)?\.greenhouse\.io\/[^/?#]+\/jobs\/\d+|jobs\.ashbyhq\.com\/[^/?#]+\/[0-9a-f-]{8,}|jobs(?:\.eu)?\.lever\.co\/[^/?#]+\/[0-9a-f-]{8,}|apply\.workable\.com\/(?:[^/?#]+\/)?j\/[A-Z0-9]+|ats\.rippling\.com\/[^/?#]+\/jobs\/[0-9a-f-]{8,}|(?:jobs|careers)\.smartrecruiters\.com\/[^/?#]+\/[0-9]+|\.bamboohr\.com\/careers\/\d+|recruiting\.paylocity\.com\/Recruiting\/Jobs\/Details\/[^/?#]+|workforcenow\.adp\.com\/.*\bjobId=|\.myworkdayjobs\.com\/.*\/job\/|teamtailor\.com\/jobs\/\d+|icims\.com\/jobs\/\d+|oraclecloud\.com\/.*\/job\/\d+|[?&](?:jobId|requisitionId|opportunityId)=[^&#]+)/i;
+      const sameSitePathRe = /^\/(?:jobs?|careers?|positions?|openings?)\/([^/?#]{2,})(?:\/([^/?#]{2,}))?(?:\/([^/?#]{2,}))?\/?$/i;
+      const subpageSlugs = new Set([
+        'about', 'all', 'benefits', 'benefits-and-perks', 'browse', 'campus', 'category',
+        'categories', 'culture', 'deib', 'department', 'departments', 'diversity',
+        'early-careers', 'faq', 'filter', 'in', 'inclusion', 'index', 'internships',
+        'internships-program', 'life', 'location', 'locations', 'openings', 'opportunities',
+        'our-story', 'our-team', 'overview', 'page', 'positions', 'search', 'students',
+        'tag', 'tags', 'team', 'teams', 'values', 'veterans', 'why-us',
+      ]);
+
+      const cleanTitle = (raw) => {
+        let t = String(raw || '').replace(/[\uE000-\uF8FF\uFFFD]/g, ' ').replace(/[→➔➜➝➞▶▸►›»↗←↑↓]/g, ' ').replace(/\s+/g, ' ').trim();
+        while (t) {
+          let next = t.replace(/(?:\s*[-–—|·•:,]\s*|\s+)(?:apply(?:\s+(?:now|here|today))?|learn\s+more|read\s+more|view\s+(?:job|role|posting|details)|see\s+details)\s*[!.]*$/i, '').trim();
+          if (next === t) {
+            const nextNew = t.replace(/(?:\s*[-–—|·•:,]\s*|\s+)new!?$/i, '').trim();
+            if (nextNew !== t && nextNew.split(/\s+/).length >= 2) next = nextNew;
+          }
+          if (next === t) break;
+          t = next;
+        }
+        return t.replace(/[\s\-–—|·•:,]+$/, '').trim();
+      };
+
+      const isValidJobHref = (href, txt) => {
+        if (!href || badHrefRe.test(href)) return false;
+        if (atsDetailRe.test(href)) return true;
+        try {
+          const parsed = new URL(href, document.location.href);
+          if (!/^https?:$/i.test(parsed.protocol)) return false;
+          const m = sameSitePathRe.exec(parsed.pathname || '');
+          if (!m) return false;
+          const segs = [m[1], m[2], m[3]].filter(Boolean).map((s) => s.toLowerCase().replace(/\/+$/, ''));
+          if (!segs.length || segs.some((s) => subpageSlugs.has(s))) return false;
+          const hasId = /\d{4,}|[0-9a-f]{8}-[0-9a-f]{4}/i.test(parsed.pathname);
+          const pathWords = parsed.pathname.replace(/[-_]+/g, ' ');
+          const hasRole = roleWordRe.test(txt) || roleWordRe.test(pathWords);
+          return hasId || (hasRole && txt.split(/\s+/).length >= 2);
+        } catch (_) {
+          return false;
+        }
+      };
 
       const embAts = [];
       const seenAts = new Set();
@@ -747,14 +789,15 @@ async function scanCareersUrl(context, rawUrl, deadlineAt) {
       const jobs = [];
       const seenJobs = new Set();
       const pushJob = (title, url, locationStr, snippet) => {
-        const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim();
-        if (!cleanTitle || cleanTitle.length < 4 || cleanTitle.length > 130 || boilerplateRe.test(cleanTitle)) return;
+        const cleanT = cleanTitle(title);
+        if (!cleanT || cleanT.length < 4 || cleanT.length > 130 || boilerplateRe.test(cleanT)) return;
         const cleanUrl = String(url || document.location.href || '').trim();
-        const k = cleanTitle.toLowerCase() + '::' + cleanUrl.toLowerCase();
+        if (badHrefRe.test(cleanUrl)) return;
+        const k = cleanT.toLowerCase() + '::' + cleanUrl.toLowerCase();
         if (seenJobs.has(k)) return;
         seenJobs.add(k);
         jobs.push({
-          title: cleanTitle,
+          title: cleanT,
           url: cleanUrl,
           location: String(locationStr || '').replace(/\s+/g, ' ').trim(),
           snippet: String(snippet || '').replace(/\s+/g, ' ').trim().slice(0, 900),
@@ -781,23 +824,24 @@ async function scanCareersUrl(context, rawUrl, deadlineAt) {
 
       for (const a of document.querySelectorAll('a[href]')) {
         if (jobs.length >= 40) break;
+        if (a.closest('header, nav, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"]')) continue;
         const href = (a.href || '').trim();
         if (!href || badHrefRe.test(href)) continue;
         const rawLines = (a.innerText || a.textContent || '').split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
-        const txt = rawLines.length ? rawLines[0] : '';
+        if (!rawLines.length) continue;
+        const candidateLine = (/^new$/i.test(rawLines[0]) && rawLines[1]) ? rawLines[1] : rawLines[0];
+        const txt = cleanTitle(candidateLine);
         if (!txt || txt.length < 4 || txt.length > 100 || boilerplateRe.test(txt)) continue;
         const wc = txt.split(/\s+/).length;
         if (wc > 14) continue;
-        const hrefHit = jobPathRe.test(href);
-        const roleHit = roleWordRe.test(txt) && wc >= 2;
-        if (!hrefHit && !roleHit) continue;
+        if (!isValidJobHref(href, txt)) continue;
         let locHint = '';
         let snipHint = '';
         const card = a.closest('li, tr, article, [class*="job"], [class*="position"], [class*="career"], [class*="opening"], div');
         if (card) {
           const lines = (card.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
-          locHint = lines.find((l) => l !== txt && (/\bremote\b|hybrid|on-?site|\bUSA\b|\bUS\b|,\s*[A-Z]{2}\b/i.test(l))) || '';
-          snipHint = lines.filter((l) => l !== txt).slice(0, 6).join(' · ');
+          locHint = lines.find((l) => l !== candidateLine && l !== txt && (/\bremote\b|hybrid|on-?site|\bUSA\b|\bUS\b|,\s*[A-Z]{2}\b/i.test(l))) || '';
+          snipHint = lines.filter((l) => l !== candidateLine && l !== txt).slice(0, 6).join(' · ');
         }
         pushJob(txt, href, locHint, snipHint);
       }
