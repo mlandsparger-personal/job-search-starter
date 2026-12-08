@@ -821,6 +821,12 @@ def _stable_id_hash(value: str) -> int:
     return zlib.crc32((value or "").encode("utf-8")) & 0xFFFFF
 
 
+_REMOTEOK_CANARY_RE = re.compile(
+    r"\n*Please mention the word\s+\*\*?[A-Z0-9_-]+\*\*?\s+and tag\b.*?see they'?re human\.?",
+    re.I | re.S,
+)
+
+
 def _fetch_remoteok_jobs(custom_query: str = "") -> List[dict]:
     """Fetch open-market remote tech roles from RemoteOK's public JSON API."""
     data = _fetch_json("https://remoteok.com/api", timeout=12)
@@ -835,7 +841,7 @@ def _fetch_remoteok_jobs(custom_query: str = "") -> List[dict]:
         loc = (j.get("location") or "Remote").strip() or "Remote"
         if not _is_remote_or_utah(loc, title):
             continue
-        desc = _strip_html(j.get("description") or "")
+        desc = _REMOTEOK_CANARY_RE.sub("", _strip_html(j.get("description") or "")).strip()
         if not _matches_role_relevance(title, desc, custom_query, company):
             continue
         job_url = (j.get("url") or j.get("apply_url") or "").strip()
@@ -2347,9 +2353,13 @@ def _fetch_wwr_direct_ats_leads(custom_query: str = "") -> List[dict]:
     return results
 
 
+_PAYWALLED_AGGREGATOR_HOSTS = ("remoteok.com", "weworkremotely.com", "theladders.com", "hiringcafe.com")
+
+
 def _upgrade_jobs_to_direct_ats(jobs: List[dict], max_probes: int = 8) -> List[dict]:
     """Upgrade eligible open-market aggregator job cards to direct free employer ATS URLs."""
-    probe_indices: List[int] = []
+    paywalled_indices: List[int] = []
+    other_indices: List[int] = []
     for idx, j in enumerate(jobs):
         url_cur = (j.get("job_url") or j.get("url") or "").strip()
         comp_cur = _clean_company_name(j.get("company") or "")
@@ -2357,48 +2367,56 @@ def _upgrade_jobs_to_direct_ats(jobs: List[dict], max_probes: int = 8) -> List[d
             continue
         if j.get("direct_ats_resolved") or _is_direct_ats_url(url_cur):
             continue
-        probe_indices.append(idx)
-        if len(probe_indices) >= max_probes:
-            break
+        url_low = url_cur.lower()
+        if any(host in url_low for host in _PAYWALLED_AGGREGATOR_HOSTS):
+            paywalled_indices.append(idx)
+        else:
+            other_indices.append(idx)
 
-    if not probe_indices:
-        return jobs
+    probe_indices = (paywalled_indices + other_indices)[: max(0, int(max_probes or 0))]
 
     def _try_idx(i: int) -> tuple:
         j = jobs[i]
         return i, resolve_direct_ats_job(j.get("company") or "", j.get("role") or "", j.get("jd_text") or "")
 
     drop_indices = set()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        for i, resolved in pool.map(_try_idx, probe_indices):
-            if not resolved:
-                continue
-            if resolved.get("rejected_location"):
-                drop_indices.add(i)
-                continue
-            direct_url = (resolved.get("url") or "").strip()
-            if not direct_url or "weworkremotely.com" in direct_url.lower():
-                continue
-            j = dict(jobs[i])
-            j["job_url"] = direct_url
-            j["url"] = direct_url
-            j["location"] = resolved["location"] or j.get("location") or "Remote"
-            if resolved.get("jd_text") and len(resolved["jd_text"]) > len(j.get("jd_text") or ""):
-                j["jd_text"] = resolved["jd_text"][:6000]
-                j["jd_snippet"] = resolved["jd_text"][:650]
-            if resolved.get("salary_range") and not j.get("salary_range"):
-                j["salary_range"] = resolved["salary_range"]
-            j["direct_ats_resolved"] = True
-            j["resolved_ats"] = {
-                "ats": resolved["ats"],
-                "token": resolved["token"],
-                "company": resolved["company"],
-            }
-            jobs[i] = j
+    if probe_indices:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            for i, resolved in pool.map(_try_idx, probe_indices):
+                if not resolved:
+                    continue
+                if resolved.get("rejected_location"):
+                    drop_indices.add(i)
+                    continue
+                direct_url = (resolved.get("url") or "").strip()
+                if not direct_url or "weworkremotely.com" in direct_url.lower() or "remoteok.com" in direct_url.lower():
+                    continue
+                j = dict(jobs[i])
+                j["job_url"] = direct_url
+                j["url"] = direct_url
+                j["location"] = resolved["location"] or j.get("location") or "Remote"
+                if resolved.get("jd_text") and len(resolved["jd_text"]) > len(j.get("jd_text") or ""):
+                    j["jd_text"] = resolved["jd_text"][:6000]
+                    j["jd_snippet"] = resolved["jd_text"][:650]
+                if resolved.get("salary_range") and not j.get("salary_range"):
+                    j["salary_range"] = resolved["salary_range"]
+                j["direct_ats_resolved"] = True
+                j["resolved_ats"] = {
+                    "ats": resolved["ats"],
+                    "token": resolved["token"],
+                    "company": resolved["company"],
+                }
+                jobs[i] = j
 
-    if drop_indices:
-        return [j for idx, j in enumerate(jobs) if idx not in drop_indices]
-    return jobs
+    cleaned: List[dict] = []
+    for idx, j in enumerate(jobs):
+        if idx in drop_indices:
+            continue
+        final_url_low = (j.get("job_url") or j.get("url") or "").strip().lower()
+        if "remoteok.com" in final_url_low or "weworkremotely.com" in final_url_low:
+            continue
+        cleaned.append(j)
+    return cleaned
 
 
 _HN_LOC_MARKER_RE = re.compile(
@@ -3372,6 +3390,7 @@ def load_cached_discovered_jobs() -> dict:
                 if (
                     src_low == "we work remotely"
                     or "weworkremotely.com" in raw_j_url
+                    or "remoteok.com" in raw_j_url
                     or "hiringcafe.com/job/" in raw_j_url
                 ):
                     continue

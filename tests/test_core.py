@@ -2354,6 +2354,120 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertEqual(roles, ["Director, Solutions Architecture"])
         self.assertEqual(loaded["jobs"][0]["location"], "See Posting")
 
+    def test_remoteok_canary_stripping_prioritized_direct_ats_upgrade_and_paywall_filter(self) -> None:
+        import job_discovery
+
+        fake_api = [
+            {"legal": "Notice"},
+            {
+                "id": "1138633",
+                "position": "Senior Staff Technical Program Manager, Observability",
+                "company": "TelemetryCo",
+                "location": "Remote",
+                "url": "/remote-jobs/remote-senior-staff-tpm-telemetryco-1138633",
+                "salary_min": 153000,
+                "salary_max": 239000,
+                "date": "2026-12-06T00:00:00Z",
+                "description": (
+                    "<p>Lead OpenTelemetry observability programs.</p>"
+                    "<p>Please mention the word **FRUITFUL** and tag RMjYwNTphNjAx when applying to show you read the job post completely (#RMjYwNTphNjAx). This is a beta feature to avoid spam applicants. Companies can search these words to find applicants that read this and see they're human.</p>"
+                ),
+            },
+        ]
+        with mock.patch.object(job_discovery, "_fetch_json", return_value=fake_api):
+            fetched = job_discovery._fetch_remoteok_jobs()
+        self.assertEqual(len(fetched), 1)
+        self.assertNotIn("FRUITFUL", fetched[0]["jd_text"])
+        self.assertNotIn("RMjYwNT", fetched[0]["jd_text"])
+        self.assertEqual(fetched[0]["url"], "https://remoteok.com/remote-jobs/remote-senior-staff-tpm-telemetryco-1138633")
+
+        # Paywalled RemoteOK leads are prioritized ahead of free-board leads and dropped if unresolvable
+        mixed_jobs = [
+            {
+                "id": "free-1",
+                "company": "FreeBoardCo",
+                "role": "Staff SRE",
+                "url": "https://himalayas.app/companies/freeboard/jobs/staff-sre",
+                "job_url": "https://himalayas.app/companies/freeboard/jobs/staff-sre",
+                "location": "Remote",
+                "jd_text": "Kubernetes SRE.",
+            },
+            {
+                "id": "remoteok-resolvable",
+                "company": "TelemetryCo",
+                "role": "Senior Staff Technical Program Manager, Observability",
+                "url": "https://remoteOK.com/remote-jobs/remote-senior-staff-tpm-telemetryco-1138633",
+                "job_url": "https://remoteOK.com/remote-jobs/remote-senior-staff-tpm-telemetryco-1138633",
+                "location": "Remote",
+                "jd_text": "Observability.",
+            },
+            {
+                "id": "remoteok-unresolvable",
+                "company": "PaywallCo",
+                "role": "Senior QA Lead",
+                "url": "https://remoteok.com/remote-jobs/paywallco-qa-lead-999",
+                "job_url": "https://remoteok.com/remote-jobs/paywallco-qa-lead-999",
+                "location": "Remote",
+                "jd_text": "QA Lead.",
+            },
+        ]
+        probed_companies = []
+
+        def _fake_resolve(comp: str, role: str, jd_hint: str = ""):
+            probed_companies.append(comp)
+            if comp == "TelemetryCo":
+                return {
+                    "ats": "ashby",
+                    "token": "telemetryco",
+                    "company": "TelemetryCo",
+                    "role": role,
+                    "location": "Remote (United States)",
+                    "url": "https://jobs.ashbyhq.com/telemetryco/abc-123",
+                    "jd_text": "Direct Ashby observability role.",
+                    "salary_range": "$153,000 - $239,000",
+                    "posted_at": "2026-12-06",
+                }
+            return None
+
+        with mock.patch.object(job_discovery, "resolve_direct_ats_job", side_effect=_fake_resolve):
+            upgraded = job_discovery._upgrade_jobs_to_direct_ats(mixed_jobs, max_probes=2)
+
+        # Both remoteok items probed within max_probes=2 ahead of free Himalayas item
+        self.assertEqual(set(probed_companies), {"TelemetryCo", "PaywallCo"})
+        self.assertEqual([j["id"] for j in upgraded], ["free-1", "remoteok-resolvable"])
+        self.assertEqual(upgraded[1]["url"], "https://jobs.ashbyhq.com/telemetryco/abc-123")
+
+        # load_cached_discovered_jobs drops un-upgraded remoteok.com URLs while keeping upgraded Ashby URLs
+        cache_payload = {
+            "ok": True,
+            "jobs": [
+                {
+                    "id": "rok-direct",
+                    "company": "TelemetryCo",
+                    "role": "Senior Staff TPM",
+                    "location": "Remote (US)",
+                    "source": "RemoteOK",
+                    "url": "https://jobs.ashbyhq.com/telemetryco/abc-123",
+                    "jd_text": "Remote US observability platform.",
+                },
+                {
+                    "id": "rok-paywalled",
+                    "company": "PaywallCo",
+                    "role": "Senior QA Lead",
+                    "location": "Remote (US)",
+                    "source": "RemoteOK",
+                    "url": "https://remoteok.com/remote-jobs/paywallco-qa-lead-999",
+                    "jd_text": "Remote US QA platform.",
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_cache = Path(tmpdir) / "discovered_jobs.json"
+            tmp_cache.write_text(json.dumps(cache_payload), encoding="utf-8")
+            with mock.patch.object(job_discovery, "DISCOVERED_CACHE_PATH", tmp_cache):
+                loaded = job_discovery.load_cached_discovered_jobs()
+        self.assertEqual([j["id"] for j in loaded.get("jobs") or []], ["rok-direct"])
+
 
 if __name__ == "__main__":
     unittest.main()

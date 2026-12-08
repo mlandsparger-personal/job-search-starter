@@ -3364,7 +3364,7 @@ def agent_harvest_interest_web(
                 source_counts["browser_scout"] = 0
                 browser_scout_stats = {"enabled": False, "skipped": True, "reason": str(exc)[:120]}
 
-    raw_web = _upgrade_jobs_to_direct_ats(raw_web, max_probes=12)
+    raw_web = _upgrade_jobs_to_direct_ats(raw_web, max_probes=24)
 
     tagged: List[dict] = []
     for j in raw_web:
