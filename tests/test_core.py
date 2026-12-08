@@ -2315,6 +2315,45 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertNotIn("ZeroJobsCo", added_companies)
         self.assertIn("LiveNativeCo", added_companies)
 
+    def test_load_cached_discovered_jobs_preserves_watchlist_see_posting(self) -> None:
+        import job_discovery
+
+        cache_payload = {
+            "ok": True,
+            "scanned_at": "2026-12-08T08:51:00-07:00",
+            "jobs": [
+                {
+                    "id": "careers-1",
+                    "company": "Example EdTech",
+                    "role": "Director, Solutions Architecture",
+                    "location": "See Posting",
+                    "source": "Careers Page (Example EdTech)",
+                    "url": "https://careers.example-edtech.org/jobs/18426715-director-solutions-architecture",
+                    "jd_text": "Lead EdTech district data integrations.",
+                    "is_watchlist": True,
+                },
+                {
+                    "id": "euro-1",
+                    "company": "EuroCo",
+                    "role": "Staff Site Reliability Engineer",
+                    "location": "Remote (Europe)",
+                    "source": "RemoteOK",
+                    "url": "https://euroco.example.org/jobs/2",
+                    "jd_text": "Kubernetes SRE.",
+                    "is_watchlist": False,
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_cache = Path(tmpdir) / "discovered_jobs.json"
+            tmp_cache.write_text(json.dumps(cache_payload), encoding="utf-8")
+            with mock.patch.object(job_discovery, "DISCOVERED_CACHE_PATH", tmp_cache):
+                loaded = job_discovery.load_cached_discovered_jobs()
+
+        roles = [j["role"] for j in loaded.get("jobs") or []]
+        self.assertEqual(roles, ["Director, Solutions Architecture"])
+        self.assertEqual(loaded["jobs"][0]["location"], "See Posting")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3379,14 +3379,18 @@ def load_cached_discovered_jobs() -> dict:
                 dedupe_key = (slugify(j.get("company") or ""), slugify(j.get("role") or ""))
                 if dedupe_key in seen_comp_role:
                     continue
-                ok_loc, norm_loc = _is_remote_or_utah(
-                    j.get("location", ""),
-                    j.get("role", ""),
-                    j.get("jd_text", ""),
-                    is_remote_flag=False,
-                )
-                if not ok_loc:
-                    continue
+                raw_loc = (j.get("location") or "").strip()
+                if raw_loc.lower() == "see posting" and (bool(j.get("is_watchlist")) or src_low.startswith("careers page")):
+                    norm_loc = "See Posting"
+                else:
+                    ok_loc, norm_loc = _is_remote_or_utah(
+                        raw_loc,
+                        j.get("role", ""),
+                        j.get("jd_text", ""),
+                        is_remote_flag=False,
+                    )
+                    if not ok_loc:
+                        continue
                 j["location"] = norm_loc
                 j_url = (j.get("url") or j.get("job_url") or "").strip()
                 if not j_url or not j_url.startswith("http"):
