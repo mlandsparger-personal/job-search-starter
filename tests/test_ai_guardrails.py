@@ -956,6 +956,34 @@ class TestAiOptOutEnforcement(unittest.TestCase):
         self.assertNotIn("</system>", p_sent)
         self.assertNotIn("jordan.taylor@example.org", p_sent)
 
+    def test_build_ai_cli_candidates_skips_gemini_fallback_in_auto_when_agy_installed(self) -> None:
+        cmds_auto_with_agy = resume_tailor._build_ai_cli_candidates(
+            prompt="hello",
+            pref="auto",
+            agy_bin="/bin/agy",
+            claude_bin="/bin/claude",
+            gemini_bin="/bin/gemini",
+        )
+        self.assertEqual([c[0] for c in cmds_auto_with_agy], ["/bin/agy", "/bin/claude"])
+
+        cmds_auto_no_agy = resume_tailor._build_ai_cli_candidates(
+            prompt="hello",
+            pref="auto",
+            agy_bin="",
+            claude_bin="/bin/claude",
+            gemini_bin="/bin/gemini",
+        )
+        self.assertEqual([c[0] for c in cmds_auto_no_agy], ["/bin/claude", "/bin/gemini"])
+
+        cmds_explicit_gemini = resume_tailor._build_ai_cli_candidates(
+            prompt="hello",
+            pref="gemini",
+            agy_bin="/bin/agy",
+            claude_bin="/bin/claude",
+            gemini_bin="/bin/gemini",
+        )
+        self.assertEqual([c[0] for c in cmds_explicit_gemini], ["/bin/gemini", "/bin/agy", "/bin/claude"])
+
 
 if __name__ == "__main__":
     unittest.main()

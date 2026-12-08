@@ -532,7 +532,8 @@ def _build_ai_cli_candidates(
     elif pref == "gemini":
         order = ("gemini", "agy", "claude")
     else:
-        order = ("agy", "claude", "gemini")
+        # Omit deprecated standalone gemini fallback in auto mode when agy is installed.
+        order = ("agy", "claude") if agy_bin else ("claude", "gemini")
     return [cmd_map[name] for name in order if name in cmd_map]
 
 
