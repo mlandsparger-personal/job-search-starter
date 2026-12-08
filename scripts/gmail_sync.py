@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 import uuid
 from pathlib import Path
@@ -1017,12 +1018,20 @@ def should_advance_status(current_status: str, proposed_status: str) -> bool:
     return prop_rank > cur_rank
 
 
+_GMAIL_SYNC_LOCK = threading.Lock()
+
+
 def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: int = 40) -> dict:
     """
     Query Gmail via the Apps Script webhook, match messages to tracked jobs,
     auto-discover new applications, trigger the Interview Engine on interview invites,
     and dispatch Slack Webhook notifications for every new job-related email.
     """
+    with _GMAIL_SYNC_LOCK:
+        return _sync_gmail_inbox_unlocked(days=days, auto_discover=auto_discover, max_threads=max_threads)
+
+
+def _sync_gmail_inbox_unlocked(days: int = 30, auto_discover: bool = True, max_threads: int = 40) -> dict:
     tracker = load_tracker()
     applications = tracker.get("applications", [])
 
@@ -1086,6 +1095,7 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
     status_updates: List[str] = []
     slack_notifications_sent = 0
     interview_actions_triggered: List[str] = []
+    seen_timeline_msg_ids: List[str] = []
 
     sorted_msgs = sorted(all_messages.values(), key=lambda x: x.get("date", ""))
 
@@ -1265,23 +1275,26 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
             )
             interview_actions_triggered.append(f"{app['company']} — {app['role']}")
 
-        # Send Slack notification for every job-related email (deduplicated by message_id in slack_notify)
-        slack_res = send_slack_email_notification(
-            company=app.get("company", slug),
-            role=app.get("role", ""),
-            slug=slug,
-            category=category,
-            subject=subject,
-            sender=sender,
-            snippet=snippet,
-            gmail_url=gmail_url,
-            new_status=new_status_to_set or app.get("status", "Applied"),
-            fit_score=app.get("fit_score", 0),
-            scheduling_links=sched_links,
-            message_id=msg_id,
-        )
-        if slack_res.get("ok") and not slack_res.get("skipped"):
-            slack_notifications_sent += 1
+        # Send Slack notification only for brand-new emails (never replay old already-recorded timeline events)
+        if not already_in_timeline:
+            slack_res = send_slack_email_notification(
+                company=app.get("company", slug),
+                role=app.get("role", ""),
+                slug=slug,
+                category=category,
+                subject=subject,
+                sender=sender,
+                snippet=snippet,
+                gmail_url=gmail_url,
+                new_status=new_status_to_set or app.get("status", "Applied"),
+                fit_score=app.get("fit_score", 0),
+                scheduling_links=sched_links,
+                message_id=msg_id,
+            )
+            if slack_res.get("ok") and not slack_res.get("skipped"):
+                slack_notifications_sent += 1
+        elif msg_id:
+            seen_timeline_msg_ids.append(msg_id)
 
     # Update sync_state timestamps
     slack_cfg = get_slack_config()
@@ -1290,6 +1303,10 @@ def sync_gmail_inbox(days: int = 30, auto_discover: bool = True, max_threads: in
     next_dt = now_dt + datetime.timedelta(minutes=poll_mins)
 
     state = load_sync_state()
+    if seen_timeline_msg_ids:
+        state["notified_message_ids"] = sorted(
+            set(state.get("notified_message_ids") or []) | set(seen_timeline_msg_ids)
+        )
     state["last_gmail_sync_at"] = now_dt.isoformat(timespec="seconds")
     state["next_gmail_sync_at"] = next_dt.isoformat(timespec="seconds")
     state["poll_interval_seconds"] = poll_mins * 60

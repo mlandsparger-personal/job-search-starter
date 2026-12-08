@@ -429,7 +429,7 @@ def start_github_auto_backup() -> None:
     """
 
     def _backup_loop() -> None:
-        time.sleep(15)
+        time.sleep(90)
         while True:
             try:
                 res = run_github_backup(commit_prefix="Scheduled 8h Auto-Backup")

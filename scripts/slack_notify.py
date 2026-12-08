@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
+import threading
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -25,6 +28,22 @@ from gdrive_sync import load_profile, save_profile
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SYNC_STATE_PATH = ROOT_DIR / "tracker" / "sync_state.json"
+_SYNC_STATE_LOCK = threading.RLock()
+_PRESERVE_NONEMPTY_STATE_KEYS = (
+    "last_morning_scout_date",
+    "last_morning_scout_at",
+    "last_github_backup_at",
+    "next_github_backup_at",
+    "last_github_backup_status",
+    "last_gmail_sync_at",
+    "next_gmail_sync_at",
+    "last_sync_summary",
+    "poll_interval_seconds",
+)
+_UNION_STATE_LIST_KEYS = (
+    "notified_message_ids",
+    "notified_scout_job_ids",
+)
 
 CATEGORY_META = {
     "interview": {
@@ -70,12 +89,7 @@ CATEGORY_META = {
 }
 
 
-def load_sync_state() -> dict:
-    if SYNC_STATE_PATH.exists():
-        try:
-            return json.loads(SYNC_STATE_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+def _default_sync_state() -> dict:
     return {
         "last_gmail_sync_at": "",
         "next_gmail_sync_at": "",
@@ -86,9 +100,97 @@ def load_sync_state() -> dict:
     }
 
 
+def _sync_state_backup_path() -> Path:
+    return SYNC_STATE_PATH.with_suffix(".json.bak")
+
+
+def _read_valid_sync_state_file(path: Path) -> Optional[dict]:
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        return None
+    return None
+
+
+def _atomic_write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2) + "\n"
+    tmp_path = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp_path.write_text(payload, encoding="utf-8")
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
+
+
+def load_sync_state() -> dict:
+    """Thread-safe sync state loader with retry and `.json.bak` crash/truncation recovery."""
+    with _SYNC_STATE_LOCK:
+        data: Optional[dict] = None
+        for attempt in range(3):
+            data = _read_valid_sync_state_file(SYNC_STATE_PATH)
+            if data is not None:
+                break
+            if not SYNC_STATE_PATH.exists():
+                break
+            if attempt < 2:
+                time.sleep(0.02)
+
+        if data is None:
+            data = _read_valid_sync_state_file(_sync_state_backup_path())
+
+        out = _default_sync_state()
+        if isinstance(data, dict):
+            out.update(data)
+        if not isinstance(out.get("notified_message_ids"), list):
+            out["notified_message_ids"] = []
+        if not isinstance(out.get("slack_history"), list):
+            out["slack_history"] = []
+        return out
+
+
 def save_sync_state(state: dict) -> None:
-    SYNC_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    SYNC_STATE_PATH.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    """Thread-safe, atomic sync state saver that merges preserved fields & notified IDs across writers."""
+    with _SYNC_STATE_LOCK:
+        incoming = dict(state or {})
+        disk_state = _read_valid_sync_state_file(SYNC_STATE_PATH)
+        if disk_state is None:
+            disk_state = _read_valid_sync_state_file(_sync_state_backup_path())
+
+        merged: dict = dict(disk_state or {})
+        for k, v in incoming.items():
+            if k in _UNION_STATE_LIST_KEYS or k in _PRESERVE_NONEMPTY_STATE_KEYS:
+                continue
+            merged[k] = v
+
+        for k in _PRESERVE_NONEMPTY_STATE_KEYS:
+            if k in incoming:
+                inc_val = incoming[k]
+                if inc_val:
+                    merged[k] = inc_val
+                elif k not in merged:
+                    merged[k] = inc_val
+
+        for lk in _UNION_STATE_LIST_KEYS:
+            disk_vals = merged.get(lk) if isinstance(merged.get(lk), list) else []
+            inc_vals = incoming.get(lk) if isinstance(incoming.get(lk), list) else []
+            if disk_vals or inc_vals or lk in incoming:
+                merged[lk] = sorted({str(x) for x in (list(disk_vals) + list(inc_vals)) if str(x).strip()})
+
+        defaults = _default_sync_state()
+        for dk, dv in defaults.items():
+            merged.setdefault(dk, dv)
+
+        _atomic_write_json(SYNC_STATE_PATH, merged)
+        _atomic_write_json(_sync_state_backup_path(), merged)
 
 
 def get_slack_config() -> dict:
@@ -269,27 +371,30 @@ def send_slack_email_notification(
 
     res = post_to_slack_webhook(payload)
 
-    # Record in sync_state
+    # Record in sync_state atomically under lock so concurrent writers cannot drop IDs
     now_str = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
-    history = state.setdefault("slack_history", [])
-    history.insert(
-        0,
-        {
-            "timestamp": now_str,
-            "company": company,
-            "role": role,
-            "slug": slug,
-            "category": category,
-            "subject": subject,
-            "delivered": bool(res.get("ok") and not res.get("skipped")),
-            "status_note": "Delivered to Slack" if (res.get("ok") and not res.get("skipped")) else res.get("reason") or res.get("error", "Not configured"),
-        },
-    )
-    state["slack_history"] = history[:50]
-    if message_id and res.get("ok") and not res.get("skipped"):
-        notified_ids.add(message_id)
-        state["notified_message_ids"] = sorted(notified_ids)
-    save_sync_state(state)
+    with _SYNC_STATE_LOCK:
+        fresh_state = load_sync_state()
+        fresh_ids = set(fresh_state.get("notified_message_ids", []))
+        history = list(fresh_state.get("slack_history") or [])
+        history.insert(
+            0,
+            {
+                "timestamp": now_str,
+                "company": company,
+                "role": role,
+                "slug": slug,
+                "category": category,
+                "subject": subject,
+                "delivered": bool(res.get("ok") and not res.get("skipped")),
+                "status_note": "Delivered to Slack" if (res.get("ok") and not res.get("skipped")) else res.get("reason") or res.get("error", "Not configured"),
+            },
+        )
+        fresh_state["slack_history"] = history[:50]
+        if message_id and res.get("ok") and not res.get("skipped"):
+            fresh_ids.add(message_id)
+            fresh_state["notified_message_ids"] = sorted(fresh_ids)
+        save_sync_state(fresh_state)
     return res
 
 

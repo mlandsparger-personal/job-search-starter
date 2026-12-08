@@ -2468,6 +2468,82 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 loaded = job_discovery.load_cached_discovered_jobs()
         self.assertEqual([j["id"] for j in loaded.get("jobs") or []], ["rok-direct"])
 
+    def test_sync_state_atomic_backup_recovery_partial_merge_and_no_timeline_slack_replay(self) -> None:
+        import gmail_sync
+        import slack_notify
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_sync = Path(tmpdir) / "sync_state.json"
+            with mock.patch.object(slack_notify, "SYNC_STATE_PATH", tmp_sync):
+                slack_notify.save_sync_state(
+                    {
+                        "notified_message_ids": ["id-1", "id-2"],
+                        "last_morning_scout_date": "2026-12-08",
+                        "last_gmail_sync_at": "2026-12-08T12:00:00-07:00",
+                    }
+                )
+                # Simulate 0-byte truncation crash on primary file: should recover cleanly from .json.bak
+                tmp_sync.write_text("", encoding="utf-8")
+                recovered = slack_notify.load_sync_state()
+                self.assertEqual(recovered["notified_message_ids"], ["id-1", "id-2"])
+                self.assertEqual(recovered["last_morning_scout_date"], "2026-12-08")
+
+                # Partial state save from another thread must merge notified IDs and preserve metadata
+                slack_notify.save_sync_state(
+                    {
+                        "last_github_backup_at": "2026-12-08T12:40:00-07:00",
+                        "notified_message_ids": ["id-3"],
+                    }
+                )
+                after_merge = slack_notify.load_sync_state()
+                self.assertEqual(after_merge["notified_message_ids"], ["id-1", "id-2", "id-3"])
+                self.assertEqual(after_merge["last_morning_scout_date"], "2026-12-08")
+                self.assertEqual(after_merge["last_gmail_sync_at"], "2026-12-08T12:00:00-07:00")
+                self.assertEqual(after_merge["last_github_backup_at"], "2026-12-08T12:40:00-07:00")
+
+        # sync_gmail_inbox must NEVER re-notify Slack for emails already recorded in timeline.json
+        fake_tracker = {
+            "applications": [
+                {
+                    "slug": "telemetryco-sre",
+                    "company": "TelemetryCo",
+                    "role": "Staff SRE",
+                    "status": "Applied",
+                    "fit_score": 88,
+                    "job_url": "https://jobs.ashbyhq.com/telemetryco/1",
+                }
+            ]
+        }
+        old_msg = {
+            "id": "msg-already-123",
+            "from": "recruiting@telemetryco.com",
+            "subject": "Thank you for applying to TelemetryCo",
+            "body": "Thank you for applying to TelemetryCo.",
+            "snippet": "Thank you for applying to TelemetryCo.",
+            "date": "2026-12-08T10:00:00Z",
+            "gmailUrl": "https://mail.google.com/mail/u/0/#inbox/msg-already-123",
+        }
+        saved_states = []
+        with (
+            mock.patch.object(gmail_sync, "load_tracker", return_value=fake_tracker),
+            mock.patch.object(gmail_sync, "save_tracker"),
+            mock.patch.object(gmail_sync, "load_timeline", return_value=[{"event_type": "email", "message_id": "msg-already-123"}]),
+            mock.patch.object(gmail_sync, "add_timeline_event"),
+            mock.patch.object(gmail_sync, "load_sync_state", return_value={"notified_message_ids": []}),
+            mock.patch.object(gmail_sync, "save_sync_state", side_effect=lambda st: saved_states.append(dict(st))),
+            mock.patch.object(gmail_sync, "call_webhook_get", return_value={"ok": True, "messages": [old_msg]}),
+            mock.patch.object(gmail_sync, "send_slack_email_notification") as mock_slack,
+        ):
+            res = sync_gmail_inbox(days=2, auto_discover=False)
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["matched_emails"], 1)
+        self.assertEqual(res["new_emails"], 0)
+        self.assertEqual(res["slack_notifications_sent"], 0)
+        mock_slack.assert_not_called()
+        self.assertTrue(saved_states)
+        self.assertIn("msg-already-123", saved_states[-1]["notified_message_ids"])
+
 
 if __name__ == "__main__":
     unittest.main()
