@@ -56,6 +56,7 @@ function parseArgs(argv) {
   const opts = {
     queries: [...DEFAULT_QUERIES],
     boards: [...DEFAULT_BOARDS],
+    careersUrls: [],
     maxPerBoard: 18,
     deadlineMs: 42000,
   };
@@ -69,6 +70,21 @@ function parseArgs(argv) {
           if (clean.length) opts.queries = clean.slice(0, 4);
         }
       } catch (_) {}
+      i += 1;
+    } else if (arg === '--careers-urls-json' && argv[i + 1]) {
+      try {
+        const parsed = JSON.parse(argv[i + 1]);
+        if (Array.isArray(parsed)) {
+          for (const u of parsed) {
+            const s = String(u || '').trim();
+            if (s && !opts.careersUrls.includes(s)) opts.careersUrls.push(s);
+          }
+        }
+      } catch (_) {}
+      i += 1;
+    } else if (arg === '--careers-url' && argv[i + 1]) {
+      const s = String(argv[i + 1] || '').trim();
+      if (s && !opts.careersUrls.includes(s)) opts.careersUrls.push(s);
       i += 1;
     } else if (arg === '--query' && argv[i + 1]) {
       const q = String(argv[i + 1] || '').trim();
@@ -672,6 +688,136 @@ async function scanSingleBoard(context, boardName, queries, maxPerBoard, deadlin
   return { stats: stat, jobs: collected };
 }
 
+function isSafePublicCareersUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = (parsed.hostname || '').toLowerCase();
+    if (!host || !host.includes('.')) return false;
+    if (host === 'localhost' || host === 'localhost.localdomain' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) {
+      return false;
+    }
+    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return false;
+    if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(host)) return false;
+    if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function scanCareersUrl(context, rawUrl, deadlineAt) {
+  if (!isSafePublicCareersUrl(rawUrl)) {
+    return { ok: false, error: 'blocked_or_invalid_url', final_url: '', embedded_ats_urls: [], jobs: [] };
+  }
+  const page = await context.newPage();
+  const out = { ok: true, gated_skipped: false, final_url: rawUrl, embedded_ats_urls: [], jobs: [] };
+  try {
+    const remaining = Math.max(4000, Math.min(11000, deadlineAt - Date.now() - 800));
+    const resp = await page.goto(rawUrl, { waitUntil: 'domcontentloaded', timeout: remaining });
+    await Promise.race([
+      page.waitForLoadState('networkidle', { timeout: 2200 }).catch(() => {}),
+      page.waitForTimeout(1600),
+    ]);
+    out.final_url = page.url() || rawUrl;
+    const gate = await detectPageGate(page, resp);
+    if (gate) {
+      out.gated_skipped = true;
+      out.gate_reason = gate;
+      return out;
+    }
+
+    const extracted = await page.evaluate(() => {
+      const atsRe = /(?:myworkdayjobs\.com|(?:job-)?boards(?:\.eu)?\.greenhouse\.io|jobs\.ashbyhq\.com|jobs(?:\.eu)?\.lever\.co|apply\.workable\.com|ats\.rippling\.com|(?:jobs|careers)\.smartrecruiters\.com|\.bamboohr\.com\/(?:careers|jobs)|recruiting\.paylocity\.com\/recruiting\/jobs\/All\/)/i;
+      const roleWordRe = /\b(?:engineer|developer|manager|director|lead|architect|analyst|specialist|coordinator|qa|quality|sre|devops|reliability|implementation|integrations?|solutions|onboarding|product\s+(?:manager|owner|designer|engineer|director|lead|specialist|analyst)|designer|administrator|technician|support|operations|scientist|recruiter|counsel|accountant|marketing|sales)\b/i;
+      const boilerplateRe = /^(?:careers?|jobs?|open\s+(?:roles|positions)|view\s+all(?:\s+jobs)?|see\s+careers?|join\s+(?:us|our\s+team)|apply(?:\s+here|\s+now)?|work\s+with\s+us|about(?:\s+us)?|contact(?:\s+us)?|home|login|log\s+in|sign\s+in|privacy(?:\s+policy)?|terms|cookie(?:\s+policy)?|faq|help|blog|news|product\s+updates?|product\s+videos?)$/i;
+      const badHrefRe = /(?:privacy|terms|cookie|gdpr|accessibility|linkedin\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|tiktok\.com|vimeo\.com|wistia\.com|loom\.com|spotify\.com|play\.google\.com|apps\.apple\.com|\/product-update|\/blog\/|\/news\/|\/press\/|\/resources\/|\/pricing|mailto:|tel:|javascript:)/i;
+      const jobPathRe = /(?:\bjobs?\/[^/?#]{2,}|\bcareers?\/[^/?#]{2,}|\bpositions?\/[^/?#]{2,}|\bopenings?\/[^/?#]{2,}|Recruiting\/Jobs\/Details\/|teamtailor\.com\/jobs\/|jobId=|requisitionId=)/i;
+
+      const embAts = [];
+      const seenAts = new Set();
+      for (const el of document.querySelectorAll('a[href], iframe[src]')) {
+        const u = (el.href || el.src || '').trim();
+        if (u && atsRe.test(u) && !seenAts.has(u)) {
+          seenAts.add(u);
+          embAts.push(u);
+        }
+      }
+
+      const jobs = [];
+      const seenJobs = new Set();
+      const pushJob = (title, url, locationStr, snippet) => {
+        const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim();
+        if (!cleanTitle || cleanTitle.length < 4 || cleanTitle.length > 130 || boilerplateRe.test(cleanTitle)) return;
+        const cleanUrl = String(url || document.location.href || '').trim();
+        const k = cleanTitle.toLowerCase() + '::' + cleanUrl.toLowerCase();
+        if (seenJobs.has(k)) return;
+        seenJobs.add(k);
+        jobs.push({
+          title: cleanTitle,
+          url: cleanUrl,
+          location: String(locationStr || '').replace(/\s+/g, ' ').trim(),
+          snippet: String(snippet || '').replace(/\s+/g, ' ').trim().slice(0, 900),
+        });
+      };
+
+      for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try {
+          const parsed = JSON.parse(sc.textContent || '');
+          const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
+          while (queue.length) {
+            const n = queue.shift();
+            if (!n || typeof n !== 'object') continue;
+            if (Array.isArray(n['@graph'])) queue.push(...n['@graph']);
+            const tVal = Array.isArray(n['@type']) ? n['@type'].join(' ') : String(n['@type'] || '');
+            if (/JobPosting/i.test(tVal)) {
+              const title = n.title || n.name || '';
+              const loc = String(n.jobLocationType || '').toUpperCase() === 'TELECOMMUTE' ? 'Remote' : '';
+              pushJob(title, n.url || n.sameAs || document.location.href, loc, (n.description || '').replace(/<[^>]+>/g, ' '));
+            }
+          }
+        } catch (_) {}
+      }
+
+      for (const a of document.querySelectorAll('a[href]')) {
+        if (jobs.length >= 40) break;
+        const href = (a.href || '').trim();
+        if (!href || badHrefRe.test(href)) continue;
+        const rawLines = (a.innerText || a.textContent || '').split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        const txt = rawLines.length ? rawLines[0] : '';
+        if (!txt || txt.length < 4 || txt.length > 100 || boilerplateRe.test(txt)) continue;
+        const wc = txt.split(/\s+/).length;
+        if (wc > 14) continue;
+        const hrefHit = jobPathRe.test(href);
+        const roleHit = roleWordRe.test(txt) && wc >= 2;
+        if (!hrefHit && !roleHit) continue;
+        let locHint = '';
+        let snipHint = '';
+        const card = a.closest('li, tr, article, [class*="job"], [class*="position"], [class*="career"], [class*="opening"], div');
+        if (card) {
+          const lines = (card.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+          locHint = lines.find((l) => l !== txt && (/\bremote\b|hybrid|on-?site|\bUSA\b|\bUS\b|,\s*[A-Z]{2}\b/i.test(l))) || '';
+          snipHint = lines.filter((l) => l !== txt).slice(0, 6).join(' · ');
+        }
+        pushJob(txt, href, locHint, snipHint);
+      }
+
+      return { embAts, jobs };
+    });
+
+    out.embedded_ats_urls = extracted.embAts || [];
+    out.jobs = extracted.jobs || [];
+  } catch (err) {
+    out.ok = false;
+    out.error = String(err && err.message ? err.message : err).slice(0, 140);
+  } finally {
+    try {
+      await page.close();
+    } catch (_) {}
+  }
+  return out;
+}
+
 async function main() {
   const startedAt = Date.now();
   const opts = parseArgs(process.argv.slice(2));
@@ -710,6 +856,35 @@ async function main() {
     });
 
     const deadlineAt = startedAt + opts.deadlineMs;
+    if (Array.isArray(opts.careersUrls) && opts.careersUrls.length > 0) {
+      const targetUrls = opts.careersUrls.slice(0, 6);
+      const careerTasks = targetUrls.map((u) =>
+        scanCareersUrl(context, u, deadlineAt).then((res) => ({ url: u, res }))
+      );
+      let cTimer = null;
+      const cResults = await Promise.race([
+        Promise.all(careerTasks),
+        new Promise((resolve) => {
+          cTimer = setTimeout(() => resolve([]), Math.max(3000, opts.deadlineMs));
+          if (typeof cTimer.unref === 'function') cTimer.unref();
+        }),
+      ]);
+      if (cTimer) clearTimeout(cTimer);
+      const resultsMap = {};
+      for (const entry of cResults) {
+        resultsMap[entry.url] = entry.res;
+      }
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          mode: 'careers',
+          duration_sec: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+          results: resultsMap,
+        }) + '\n'
+      );
+      return;
+    }
+
     const tasks = opts.boards.map((b) =>
       scanSingleBoard(context, b, opts.queries, opts.maxPerBoard, deadlineAt).then((res) => ({
         board: b,

@@ -86,6 +86,8 @@ from job_discovery import (  # noqa: E402
     run_github_backup,
 )
 from passion_scout import (  # noqa: E402
+    add_watchlist_boards,
+    agent_auto_populate_watchlists,
     agent_expand_watchlist,
     delete_feedback_rule,
     load_passion_profile,
@@ -1134,12 +1136,77 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/scout/expand-watchlist":
-                interest = (body.get("interest") or "").strip()[:160]
+                interest = (body.get("interest") or "").strip()[:1000]
                 if not interest:
                     self._send_json({"ok": False, "error": "interest is required"}, status=400)
                     return
                 domain_id = (body.get("domain_id") or "").strip()
-                res = agent_expand_watchlist(interest, domain_id=domain_id)
+                raw_roles = body.get("target_roles")
+                if isinstance(raw_roles, str):
+                    target_roles = [r.strip() for r in raw_roles.split(",") if r.strip()]
+                elif isinstance(raw_roles, list):
+                    target_roles = [str(r).strip() for r in raw_roles if str(r or "").strip()]
+                else:
+                    target_roles = None
+                res = agent_expand_watchlist(interest, domain_id=domain_id, target_roles=target_roles or None)
+                self._send_json(res)
+                return
+
+            if path == "/api/scout/watchlist/add":
+                if isinstance(body.get("boards"), list):
+                    boards_in = body.get("boards") or []
+                elif body.get("ats") or body.get("token") or body.get("company"):
+                    boards_in = [
+                        {
+                            "company": body.get("company") or "",
+                            "ats": body.get("ats") or "",
+                            "token": body.get("token") or "",
+                            "domain_id": body.get("domain_id") or "general-tech",
+                            "enabled": True if body.get("enabled") is None else bool(body.get("enabled")),
+                        }
+                    ]
+                else:
+                    self._send_json({"ok": False, "error": "boards or board details are required"}, status=400)
+                    return
+                if not boards_in:
+                    self._send_json({"ok": False, "error": "boards list is empty"}, status=400)
+                    return
+                res = add_watchlist_boards(boards_in)
+                if (
+                    res.get("added_count", 0) == 0
+                    and res.get("skipped_duplicate", 0) == 0
+                    and res.get("skipped_limit", 0) == 0
+                    and res.get("skipped_invalid", 0) > 0
+                ):
+                    self._send_json(
+                        {"ok": False, "error": "No valid ATS board token provided.", **res},
+                        status=400,
+                    )
+                    return
+                self._send_json(res)
+                return
+
+            if path == "/api/scout/auto-populate-watchlist":
+                def _as_list(val):
+                    if isinstance(val, str):
+                        return [x.strip() for x in val.split(",") if x.strip()]
+                    if isinstance(val, list):
+                        return [str(x).strip() for x in val if str(x or "").strip()]
+                    return None
+
+                domain_ids = _as_list(body.get("domain_ids"))
+                target_roles = _as_list(body.get("target_roles"))
+                try:
+                    max_per_domain = max(1, min(15, int(body.get("max_per_domain") or 8)))
+                except (TypeError, ValueError):
+                    max_per_domain = 8
+                save_to_profile = True if body.get("save_to_profile") is None else bool(body.get("save_to_profile"))
+                res = agent_auto_populate_watchlists(
+                    domain_ids=domain_ids or None,
+                    target_roles=target_roles or None,
+                    max_per_domain=max_per_domain,
+                    save_to_profile=save_to_profile,
+                )
                 self._send_json(res)
                 return
 

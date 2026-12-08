@@ -1711,6 +1711,7 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             mock.patch.object(passion_scout, "load_passion_profile", return_value=custom_profile),
             mock.patch.object(passion_scout, "_ai_propose_watchlist_companies", return_value=[]),
             mock.patch.object(passion_scout, "_probe_public_ats_board", side_effect=_fake_probe),
+            mock.patch.object(passion_scout, "_discover_ats_from_company_website", return_value=([], "")),
         ):
             res = passion_scout.agent_expand_watchlist(
                 "Vans, Powell Peralta, Shoe Palace, Stussy",
@@ -1816,6 +1817,303 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             self.assertFalse(ia["needs_action"])
             self.assertEqual(ia["gmail_url"], "https://mail.google.com/mail/u/0/#inbox/newmsg999")
             self.assertEqual(ia["scheduling_links"], ["https://teams.microsoft.com/l/meetup-join/new-r3-meeting"])
+
+    def test_expand_watchlist_handles_15_sports_brands_without_truncation_and_reports_portals(self) -> None:
+        custom_profile = {
+            "excluded_industries": ["gambling", "sportsbook"],
+            "domains": [
+                {
+                    "id": "sports-athletics",
+                    "name": "Sports & College Athletics",
+                    "keywords": ["sports", "athletics", "ncaa", "stadium"],
+                    "weight": 5,
+                    "enabled": True,
+                }
+            ],
+            "watchlist": [
+                {"company": "Teamworks", "ats": "ashby", "token": "teamworks", "domain_id": "sports-athletics", "enabled": True},
+            ],
+        }
+        long_15 = (
+            "Teamworks, SIDEARM Sports, Paciolan, Learfield, Hudl, Opendorse, Spry, Athliance, "
+            "Stack Sports, PlayMetrics, Genius Sports, Sportradar, Opta, Hawk-Eye Innovations, Catapult Sports"
+        )
+        live_map = {
+            ("ashby", "teamworks"): 13,
+            ("greenhouse", "hudl"): 37,
+            ("workday", "learfield:wd5:Learfield"): 53,
+            ("workday", "learfield:wd5:SIDEARM"): 3,
+            ("workday", "learfield:wd5:Paciolan"): 7,
+            ("greenhouse", "catapultsports"): 16,
+            ("ashby", "hawkeyeinnovations"): 9,
+            ("greenhouse", "geniussports"): 33,
+            ("smartrecruiters", "Sportradar"): 110,
+            ("bamboohr", "opendorse"): 2,
+        }
+
+        with (
+            mock.patch.object(passion_scout, "load_passion_profile", return_value=custom_profile),
+            mock.patch.object(passion_scout, "_ai_propose_watchlist_companies", return_value=[]),
+            mock.patch.object(
+                passion_scout,
+                "_probe_public_ats_board",
+                side_effect=lambda ats, tok: live_map.get((ats, tok), 0),
+            ),
+            mock.patch.object(passion_scout, "_discover_ats_from_company_website", return_value=([], "")),
+        ):
+            res = passion_scout.agent_expand_watchlist(long_15, domain_id="sports-athletics")
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["requested_companies"]), 15)
+        self.assertIn("Catapult Sports", res["requested_companies"])
+        self.assertIn("Hawk-Eye Innovations", res["requested_companies"])
+        companies = [c["company"] for c in res["candidates"]]
+        for expected in (
+            "Learfield",
+            "SIDEARM Sports (Learfield)",
+            "Paciolan (Learfield)",
+            "Catapult Sports",
+            "Hawk-Eye Innovations",
+            "Genius Sports",
+            "Sportradar",
+            "Opendorse",
+        ):
+            self.assertIn(expected, companies)
+        unmatched_by_name = {u["company"]: u["reason"] for u in res["unmatched_companies"]}
+        self.assertEqual(set(unmatched_by_name.keys()), {"Spry", "Athliance", "Stack Sports", "PlayMetrics", "Opta"})
+        self.assertIn("Paylocity", unmatched_by_name["PlayMetrics"])
+        self.assertIn("Oracle Cloud", unmatched_by_name["Opta"])
+
+    def test_extract_ats_links_and_ssrf_safe_website_discovery(self) -> None:
+        links_wd, portal_wd = passion_scout._extract_ats_links_from_html_or_url(
+            '<link rel="icon" href="https://learfield.wd5.myworkdayjobs.com/SIDEARM/assets/logo.png"/>',
+            final_url="https://learfield.wd5.myworkdayjobs.com/SIDEARM",
+        )
+        self.assertEqual(links_wd, [("workday", "learfield:wd5:SIDEARM")])
+        self.assertEqual(portal_wd, "")
+
+        links_html, portal_pay = passion_scout._extract_ats_links_from_html_or_url(
+            '<a href="https://boards.greenhouse.io/catapultsports">Careers</a>'
+            '<a href="https://jobs.ashbyhq.com/hawkeyeinnovations/assets/style.css">CSS</a>'
+            '<a href="https://recruiting.paylocity.com/Recruiting/Jobs/All/123">Apply</a>'
+        )
+        self.assertIn(("greenhouse", "catapultsports"), links_html)
+        self.assertIn(("ashby", "hawkeyeinnovations"), links_html)
+        self.assertIn("Paylocity", portal_pay)
+
+        handler = passion_scout._SafeRedirectHandler()
+        req = passion_scout.urllib.request.Request("https://example.org/careers")
+        with (
+            mock.patch.object(passion_scout, "validate_public_http_url", side_effect=ValueError("Blocked non-public IP")),
+            self.assertRaises(passion_scout.urllib.error.URLError),
+        ):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1:8080/internal")
+
+    def test_add_watchlist_boards_merges_atomically_and_deduplicates(self) -> None:
+        profile_store = {
+            "passion_profile": {
+                "domains": passion_scout.DEFAULT_PASSION_PROFILE["domains"],
+                "watchlist": [
+                    {"company": "Nike (Nike SB / Converse)", "ats": "workday", "token": "nike:wd1:nke", "domain_id": "surfing-skateboarding", "enabled": True},
+                    {"company": "Hudl", "ats": "greenhouse", "token": "hudl", "domain_id": "sports-athletics", "enabled": True},
+                ],
+            }
+        }
+
+        def _save(p: dict) -> None:
+            profile_store["passion_profile"] = json.loads(json.dumps(p["passion_profile"]))
+
+        with (
+            mock.patch.object(passion_scout, "load_profile", side_effect=lambda: json.loads(json.dumps(profile_store))),
+            mock.patch.object(passion_scout, "save_profile", side_effect=_save),
+        ):
+            res = passion_scout.add_watchlist_boards(
+                [
+                    {"company": "Nike Duplicate", "ats": "workday", "token": "nike:wd1:NKE", "domain_id": "surfing-skateboarding"},
+                    {"company": "Learfield", "ats": "workday", "token": "learfield:wd5:Learfield", "domain_id": "sports-athletics"},
+                    {"company": "Catapult Sports", "ats": "greenhouse", "token": "https://boards.greenhouse.io/catapultsports", "domain_id": "sports-athletics"},
+                    {"company": "Bad Board", "ats": "greenhouse", "token": "../bad/token"},
+                ]
+            )
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["added_count"], 2)
+        self.assertEqual(res["skipped_duplicate"], 1)
+        self.assertEqual(res["skipped_invalid"], 1)
+        self.assertEqual(res["total_watchlist"], 4)
+        tokens = [b["token"] for b in profile_store["passion_profile"]["watchlist"]]
+        self.assertIn("nike:wd1:nke", tokens)
+        self.assertIn("hudl", tokens)
+        self.assertIn("learfield:wd5:Learfield", tokens)
+
+    def test_auto_populate_watchlists_iterates_domains_injects_roles_and_excludes_gambling(self) -> None:
+        profile_store = {
+            "search_preferences": {"target_roles": ["Staff SRE", "QA Lead", "Solutions Engineer"]},
+            "passion_profile": {
+                "preferred_role_archetypes": ["QA Manager", "Implementations"],
+                "excluded_industries": ["sportsbook", "gambling", "betting"],
+                "domains": [
+                    {"id": "sports-athletics", "name": "Sports & College Athletics", "keywords": ["sports", "ncaa"], "weight": 5, "enabled": True},
+                    {"id": "rv-camping-outdoor", "name": "RV / Camping / Outdoor", "keywords": ["rv", "camping"], "weight": 5, "enabled": True},
+                ],
+                "watchlist": [
+                    {"company": "Hudl", "ats": "greenhouse", "token": "hudl", "domain_id": "sports-athletics", "enabled": True},
+                ],
+            },
+        }
+        seen_calls = []
+
+        def _fake_ai(interest: str, domain_name: str = "", target_roles=None):
+            seen_calls.append((interest, domain_name, list(target_roles or [])))
+            if "Sports" in domain_name:
+                return [
+                    {"company": "Catapult Sports", "ats": "greenhouse", "token": "catapultsports"},
+                    {"company": "BetKing Sportsbook", "ats": "greenhouse", "token": "betking", "note": "Online sports betting operator"},
+                ]
+            return [{"company": "onX", "ats": "greenhouse", "token": "onxmaps"}]
+
+        live_counts = {
+            ("greenhouse", "hudl"): 37,
+            ("greenhouse", "catapultsports"): 16,
+            ("greenhouse", "betking"): 99,
+            ("greenhouse", "onxmaps"): 12,
+        }
+
+        def _save(p: dict) -> None:
+            profile_store["passion_profile"] = json.loads(json.dumps(p["passion_profile"]))
+
+        with (
+            mock.patch.object(passion_scout, "load_profile", side_effect=lambda: json.loads(json.dumps(profile_store))),
+            mock.patch.object(passion_scout, "save_profile", side_effect=_save),
+            mock.patch.object(passion_scout, "_ai_propose_watchlist_companies", side_effect=_fake_ai),
+            mock.patch.object(
+                passion_scout,
+                "_probe_public_ats_board",
+                side_effect=lambda ats, tok: live_counts.get((ats, tok), 0),
+            ),
+        ):
+            res = passion_scout.agent_auto_populate_watchlists(
+                max_per_domain=3,
+                save_to_profile=True,
+                probe_websites=False,
+            )
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["domains_processed"], 2)
+        self.assertEqual(len(seen_calls), 2)
+        self.assertIn("QA Manager", seen_calls[0][2])
+        self.assertIn("Staff SRE", seen_calls[0][2])
+        added_tokens = {b["token"] for b in profile_store["passion_profile"]["watchlist"]}
+        self.assertIn("hudl", added_tokens)
+        self.assertIn("catapultsports", added_tokens)
+        self.assertIn("onxmaps", added_tokens)
+        self.assertNotIn("betking", added_tokens)
+
+    def test_careers_page_token_validation_and_ssrf_rejection(self) -> None:
+        norm_ok = passion_scout._normalize_ats_token("careers_page", "stacksports.com/careers#open")
+        self.assertEqual(norm_ok, "https://stacksports.com/careers")
+        self.assertTrue(passion_scout._is_valid_ats_token(norm_ok, ats="careers_page"))
+        self.assertTrue(passion_scout._is_valid_ats_token("https://app.playmetrics.com/careers", ats="careers_page"))
+        for bad in (
+            "http://127.0.0.1:8080/careers",
+            "http://localhost/jobs",
+            "https://169.254.169.254/latest/meta-data",
+            "https://internal.company.local/careers",
+            "javascript:alert(1)",
+            "https://example.org/../etc/passwd",
+        ):
+            self.assertFalse(passion_scout._is_valid_ats_token(bad, ats="careers_page"), msg=bad)
+
+    def test_extract_jobs_from_careers_html_paylocity_jsonld_and_links(self) -> None:
+        homepage_html = (
+            '<header><a href="/info/privacy">Privacy Policy</a>'
+            '<a href="/jobs">NHS Careers</a></header>'
+        )
+        self.assertEqual(
+            passion_scout._find_careers_link_in_html(homepage_html, "https://nhs-inc.com/"),
+            "https://nhs-inc.com/jobs",
+        )
+
+        paylocity_html = """
+        <html><script>
+        window.pageData = {"Jobs":[
+          {"JobId":"99001","JobTitle":"Senior QA Automation Lead","LocationName":"Remote - US","IsRemote":true,"Department":"Quality","Description":"<p>Own Playwright release gates.</p>","PublishedDate":"2026-12-01T00:00:00Z"}
+        ]};
+        </script></html>
+        """
+        pay_jobs = passion_scout._extract_jobs_from_careers_html(
+            paylocity_html,
+            "https://recruiting.paylocity.com/recruiting/jobs/All/abc-123/SportsCo",
+            "SportsCo",
+        )
+        self.assertEqual(len(pay_jobs), 1)
+        self.assertEqual(pay_jobs[0]["title"], "Senior QA Automation Lead")
+        self.assertIn("99001", pay_jobs[0]["url"])
+        self.assertIn("Remote", pay_jobs[0]["location"])
+
+        mixed_html = """
+        <html><head>
+        <script type="application/ld+json">
+        {"@context":"https://schema.org","@type":"JobPosting","title":"Staff Site Reliability Engineer",
+         "url":"https://sports.example.org/jobs/sre-staff","jobLocationType":"TELECOMMUTE",
+         "description":"<p>Run Kubernetes observability pipelines.</p>"}
+        </script></head><body>
+          <a href="/privacy-policy">Privacy Policy</a>
+          <a href="/jobs/apply-here">apply here</a>
+          <a href="https://vimeo.com/user123">Product Videos</a>
+          <a href="/jobs/implementation-engineer">Partner Implementation Engineer</a>
+        </body></html>
+        """
+        extracted = passion_scout._extract_jobs_from_careers_html(mixed_html, "https://sports.example.org/careers", "SportsCo")
+        titles = [j["title"] for j in extracted]
+        self.assertIn("Staff Site Reliability Engineer", titles)
+        self.assertIn("Partner Implementation Engineer", titles)
+        self.assertNotIn("Privacy Policy", titles)
+        self.assertNotIn("apply here", titles)
+        self.assertNotIn("Product Videos", titles)
+
+        homepage_non_careers = '<html><head><title>SportsCo Platform</title></head><body><a href="/product-update/">Product Updates</a></body></html>'
+        self.assertEqual(passion_scout._extract_jobs_from_careers_html(homepage_non_careers, "https://sportsco.example.org/"), [])
+
+    def test_fetch_board_careers_page_emits_relevant_watchlist_jobs(self) -> None:
+        careers_html = """
+        <html><head>
+        <script type="application/ld+json">
+        [
+          {"@type":"JobPosting","title":"Lead Quality Assurance Engineer","url":"https://sports.example.org/jobs/qa-lead","jobLocationType":"TELECOMMUTE","description":"Own Playwright CI/CD quality gates and integrations."},
+          {"@type":"JobPosting","title":"Warehouse Forklift Operator","url":"https://sports.example.org/jobs/warehouse","jobLocationType":"TELECOMMUTE","description":"Shipping dock role."}
+        ]
+        </script></head><body>
+          <a href="/positions/solutions-engineer">Technical Solutions Engineer</a>
+        </body></html>
+        """
+        board = {
+            "company": "Apex Sports Tech",
+            "ats": "careers_page",
+            "token": "https://sports.example.org/careers",
+            "domain_id": "sports-athletics",
+            "enabled": True,
+        }
+        with mock.patch.object(
+            passion_scout,
+            "_probe_careers_page_status",
+            return_value=(
+                True,
+                3,
+                "https://sports.example.org/careers",
+                [],
+                passion_scout._extract_jobs_from_careers_html(careers_html, "https://sports.example.org/careers"),
+                "",
+            ),
+        ):
+            jobs = passion_scout._fetch_board_careers_page(board, "Sports & College Athletics")
+
+        roles = [j["role"] for j in jobs]
+        self.assertIn("Lead Quality Assurance Engineer", roles)
+        self.assertIn("Technical Solutions Engineer", roles)
+        self.assertNotIn("Warehouse Forklift Operator", roles)
+        self.assertEqual(jobs[0]["ats"], "careers_page")
+        self.assertTrue(jobs[0]["is_watchlist"])
 
 
 if __name__ == "__main__":

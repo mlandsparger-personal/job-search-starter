@@ -3103,8 +3103,15 @@
               <svg class="ui-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
               <span>3. Company Watchlist &amp; AI Watchlist Expander Agent</span>
             </span>
-            <span id="scoutWatchlistCountBadge" class="badge blue tnum">0 boards</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="secondary" id="btnScoutAutoPopWatchlist" onclick="runAutoPopulateWatchlists('discover')" title="Use your enabled Passion Domains and Target Tech Roles to discover and verify live ATS boards across every interest group">
+                <svg class="ui-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+                <span>Auto-Populate All Interests with AI</span>
+              </button>
+              <span id="scoutWatchlistCountBadge" class="badge blue tnum">0 boards</span>
+            </div>
           </h3>
+          <div id="scoutAutoPopResults" style="display:none;flex-direction:column;gap:8px;"></div>
 
           <div class="card-surface" style="border-left:3px solid var(--accent);display:flex;flex-direction:column;gap:10px;">
             <div>
@@ -3113,13 +3120,13 @@
                 <span>AI Watchlist Expander</span>
               </div>
               <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-                Enter any niche interest and the agent discovers companies, probes live ATS endpoints, and returns verified boards with open roles.
+                Enter any niche interest OR paste up to 25 comma-separated companies; the agent probes public ATS feeds and careers pages, and returns verified boards with open roles.
               </div>
             </div>
             <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
               <div style="flex:2;min-width:240px;">
-                <label class="form-label" for="expandInterestInput" style="display:block;margin-bottom:4px;">Interest / Industry to Explore</label>
-                <input id="expandInterestInput" style="width:100%;" placeholder="e.g. surfing &amp; skateboarding brands, dog training / AKC, marine conservation..." onkeydown="if(event.key==='Enter') runExpandWatchlist()" />
+                <label class="form-label" for="expandInterestInput" style="display:block;margin-bottom:4px;">Interest / Industry or Company List</label>
+                <input id="expandInterestInput" maxlength="1000" style="width:100%;" placeholder="e.g. Sports &amp; College Athletics, or paste companies (Teamworks, Learfield, Hudl, Catapult Sports...)" onkeydown="if(event.key==='Enter') runExpandWatchlist()" />
               </div>
               <div style="flex:1.1;min-width:190px;">
                 <label class="form-label" for="expandDomainSelect" style="display:block;margin-bottom:4px;">Target Domain</label>
@@ -3153,6 +3160,7 @@
                   <option value="smartrecruiters">smartrecruiters</option>
                   <option value="bamboohr">bamboohr</option>
                   <option value="workday">workday</option>
+                  <option value="careers_page">careers_page (Website URL)</option>
                 </select>
               </div>
               <div style="flex:1.1;min-width:140px;">
@@ -3390,17 +3398,31 @@
           </div>
         </div>
 
-        <div class="card-surface" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px;">
-          <div style="min-width:240px;flex:1;">
-            <strong style="font-size:13px;color:var(--text);">Passion Job Scout &amp; Watchlist</strong>
-            <div id="setupScoutSummaryText" style="font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.5;">
-              Edit your Career North Star, weighted domain interests, salary floor, excluded industries, and public Greenhouse/Ashby/Lever watchlist.
+        <div class="card-surface" style="display:flex;flex-direction:column;gap:12px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div style="min-width:240px;flex:1;">
+              <strong style="font-size:13px;color:var(--text);">Passion Job Scout &amp; Watchlist Auto-Populator</strong>
+              <div id="setupScoutSummaryText" style="font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.5;">
+                Edit your Career North Star, weighted domain interests, salary floor, excluded industries, and public ATS watchlist.
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="secondary" onclick="showView('discover'); showDiscoverSubtab('interests');">Edit Interests &amp; Watchlist</button>
+              <button type="button" class="secondary" onclick="showView('report')">Open Work Search Report</button>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="secondary" onclick="showView('discover'); showDiscoverSubtab('interests');">Edit Interests &amp; Watchlist</button>
-            <button type="button" class="secondary" onclick="showView('report')">Open Work Search Report</button>
+
+          <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border);">
+            <div style="flex:2;min-width:250px;">
+              <label class="form-label" for="setupAutoPopRolesInput" style="display:block;margin-bottom:4px;">Target Tech Roles for Watchlist Discovery (combined with each interest domain)</label>
+              <input id="setupAutoPopRolesInput" style="width:100%;" placeholder="SRE, QA, QA Lead, QA Manager, Implementations, Integrations" />
+            </div>
+            <button type="button" id="btnSetupAutoPopWatchlist" onclick="runAutoPopulateWatchlists('setup')">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+              <span>Auto-Populate Watchlists with AI</span>
+            </button>
           </div>
+          <div id="setupAutoPopResults" style="display:none;flex-direction:column;gap:8px;"></div>
         </div>
 
         <div style="display:flex;justify-content:space-between;gap:10px;">
@@ -5918,19 +5940,34 @@
       container.innerHTML = orderedKeys.map(gid => {
         const entries = groups[gid] || [];
         const label = domainNames[gid] || "General Tech";
-        const rowsHtml = entries.map(({ item, idx }) => `
+        const rowsHtml = entries.map(({ item, idx }) => {
+          const itemAts = String(item.ats || "greenhouse").toLowerCase();
+          const itemTok = String(item.token || "");
+          const safeBoardHref = itemAts === "careers_page" ? getSafeHttpUrl(itemTok) : "";
+          let dispTok = itemTok;
+          if (itemAts === "careers_page") {
+            try {
+              const pu = new URL(itemTok);
+              dispTok = (pu.hostname.replace(/^www\./, "") + (pu.pathname && pu.pathname !== "/" ? pu.pathname : "")).replace(/\/$/, "");
+            } catch (_) {}
+          }
+          return `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--panel);border:1px solid var(--border);border-radius:7px;${item.enabled === false ? "opacity:0.6;" : ""}">
             <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-width:0;flex:1;">
               <input type="checkbox" data-watch-idx="${idx}" ${item.enabled !== false ? "checked" : ""} onchange="toggleWatchlistBoard(Number(this.dataset.watchIdx), this.checked)" style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
-              <strong style="font-size:12.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.company || item.token)}</strong>
-              <span class="badge blue">${escapeHtml(item.ats || "greenhouse")}</span>
-              <code style="font-size:11px;color:var(--text-secondary);background:var(--surface-sub);padding:1px 6px;border-radius:4px;">${escapeHtml(item.token || "")}</code>
+              <strong style="font-size:12.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.company || itemTok)}</strong>
+              <span class="badge blue">${escapeHtml(itemAts)}</span>
+              <code title="${escapeAttr(itemTok)}" style="font-size:11px;color:var(--text-secondary);background:var(--surface-sub);padding:1px 6px;border-radius:4px;max-width:165px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;">${escapeHtml(dispTok)}</code>
             </label>
-            <button class="ghost-danger" style="height:26px;padding:0 8px;font-size:11.5px;" data-watch-idx="${idx}" onclick="removeWatchlistBoard(Number(this.dataset.watchIdx))" title="Remove board">
-              ${uiIcon("trash", true)}
-            </button>
+            <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+              ${safeBoardHref ? `<a href="${escapeAttr(safeBoardHref)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" style="height:26px;padding:0 7px;" title="Open careers page">${uiIcon("external", true)}</a>` : ""}
+              <button class="ghost-danger" style="height:26px;padding:0 8px;font-size:11.5px;" data-watch-idx="${idx}" onclick="removeWatchlistBoard(Number(this.dataset.watchIdx))" title="Remove board">
+                ${uiIcon("trash", true)}
+              </button>
+            </div>
           </div>
-        `).join("");
+          `;
+        }).join("");
 
         return `
           <div class="card-surface" style="display:flex;flex-direction:column;gap:8px;">
@@ -6333,6 +6370,59 @@
       }
     }
 
+    function _applyFreshPassionProfile(pp) {
+      if (!pp || typeof pp !== "object") return;
+      SCOUT_PROFILE = clonePlain(pp);
+      if (!STATE.profile) STATE.profile = {};
+      STATE.profile.passion_profile = SCOUT_PROFILE;
+      SCOUT_PROFILE_LOADED = true;
+      renderScoutProfileEditor();
+      renderDiscoverDomainControls();
+      renderDiscoveredJobs();
+      if (SCOUT_EXPAND_RESULTS.length) renderExpandWatchlistResults();
+      if (typeof SETUP_STATE === "object" && SETUP_STATE) {
+        if (!SETUP_STATE.profile) SETUP_STATE.profile = {};
+        SETUP_STATE.profile.passion_profile = clonePlain(SCOUT_PROFILE);
+        const domains = Array.isArray(SCOUT_PROFILE.domains) ? SCOUT_PROFILE.domains : [];
+        const watchlist = Array.isArray(SCOUT_PROFILE.watchlist) ? SCOUT_PROFILE.watchlist : [];
+        const prefs = (STATE.profile && STATE.profile.search_preferences) || {};
+        const sumEl = document.getElementById("setupScoutSummaryText");
+        if (sumEl) {
+          sumEl.innerHTML =
+            `Active Domains: <strong>${domains.filter(d => d.enabled !== false).length}</strong> · Watchlist ATS Boards: <strong>${watchlist.filter(w => w.enabled !== false).length}</strong> · Min Base Salary: <strong>$${Number(SCOUT_PROFILE.min_base_salary || prefs.min_base_salary || 120000).toLocaleString()}</strong>` +
+            (SCOUT_PROFILE.career_north_star ? `<div style="margin-top:4px;color:var(--muted);">North Star: "${escapeHtml(SCOUT_PROFILE.career_north_star)}"</div>` : "");
+        }
+      }
+    }
+
+    async function _atomicAddWatchlistBoards(boards, toastMsg = "") {
+      if (!Array.isArray(boards) || !boards.length) return false;
+      try {
+        const res = await apiFetch("/api/scout/watchlist/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ boards })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          alert(data.error || "Could not add board(s) to Watchlist.");
+          return false;
+        }
+        _applyFreshPassionProfile(data.passion_profile);
+        if (toastMsg) {
+          notify(toastMsg);
+        } else if (data.added_count > 0) {
+          notify(`Added ${data.added_count} board${data.added_count === 1 ? "" : "s"} to Watchlist (${data.total_watchlist} total).`);
+        } else {
+          notify("Selected board(s) already in Watchlist.");
+        }
+        return true;
+      } catch (e) {
+        alert("Watchlist add error: " + e);
+        return false;
+      }
+    }
+
     function renderExpandWatchlistResults() {
       const resultsEl = document.getElementById("expandWatchlistResults");
       if (!resultsEl) return;
@@ -6358,22 +6448,36 @@
       resultsEl.style.display = "flex";
       const existing = getWatchlistArray();
       const existingKeys = new Set(existing.map(w => `${String(w.ats || "").toLowerCase()}:${String(w.token || "").toLowerCase()}`));
+      const toAddCount = SCOUT_EXPAND_RESULTS.filter(c => {
+        const ats = String(c.ats || "greenhouse").toLowerCase();
+        const token = String(c.token || "").trim().toLowerCase();
+        return !(Boolean(c.already_in_watchlist) || existingKeys.has(`${ats}:${token}`));
+      }).length;
+      const batchBarHtml = toAddCount >= 2 ? `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-sub);">
+          <span style="font-size:12px;color:var(--text-secondary);"><strong style="color:var(--text);">${toAddCount}</strong> verified boards ready to monitor</span>
+          <button type="button" class="secondary" onclick="addAllExpandedCandidatesToWatchlist()">${uiIcon("plus", true)} <span>Add All Verified (${toAddCount})</span></button>
+        </div>
+      ` : "";
 
-      resultsEl.innerHTML = unmatchedHtml + SCOUT_EXPAND_RESULTS.map((c, idx) => {
+      resultsEl.innerHTML = unmatchedHtml + batchBarHtml + SCOUT_EXPAND_RESULTS.map((c, idx) => {
         const ats = String(c.ats || "greenhouse").toLowerCase();
         const token = String(c.token || "").trim();
         const alreadyAdded = Boolean(c.already_in_watchlist) || existingKeys.has(`${ats}:${token.toLowerCase()}`);
         const liveCount = c.live_jobs ?? c.live_job_count ?? c.job_count ?? c.open_jobs ?? c.count;
-        const boardUrl = getSafeHttpUrl(c.board_url || c.url);
+        const boardUrl = getSafeHttpUrl(c.board_url || c.url) || (ats === "careers_page" ? getSafeHttpUrl(token) : "");
         const note = c.reason || c.note || c.description || "";
+        const liveBadge = (ats === "careers_page" && Number(liveCount || 0) === 0)
+          ? `<span class="badge blue">Careers Page Verified · 0 open today</span>`
+          : (liveCount !== undefined && liveCount !== null ? `<span class="badge good tnum">${escapeHtml(String(liveCount))} live jobs</span>` : "");
         return `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 11px;background:var(--panel);border:1px solid var(--border);border-radius:8px;">
             <div style="min-width:220px;flex:1;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <strong style="font-size:13px;color:var(--text);">${escapeHtml(c.company || token)}</strong>
                 <span class="badge blue">${escapeHtml(ats)}</span>
-                <code style="font-size:11px;color:var(--text-secondary);background:var(--surface-sub);padding:1px 6px;border-radius:4px;">${escapeHtml(token)}</code>
-                ${liveCount !== undefined && liveCount !== null ? `<span class="badge good tnum">${escapeHtml(String(liveCount))} live jobs</span>` : ""}
+                <code style="font-size:11px;color:var(--text-secondary);background:var(--surface-sub);padding:1px 6px;border-radius:4px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;">${escapeHtml(token)}</code>
+                ${liveBadge}
               </div>
               ${note ? `<div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">${escapeHtml(note)}</div>` : ""}
             </div>
@@ -6392,26 +6496,126 @@
     async function addExpandedCandidateToWatchlist(idx) {
       const c = SCOUT_EXPAND_RESULTS[idx];
       if (!c) return;
-      const pp = syncScoutDomToDraft();
-      const watchlist = [...getWatchlistArray(pp)];
       const ats = String(c.ats || "greenhouse").toLowerCase();
       const token = String(c.token || "").trim();
       const domain_id = c.domain_id || document.getElementById("expandDomainSelect")?.value || "general-tech";
-      const duplicate = watchlist.some(w =>
-        String(w.ats || "").toLowerCase() === ats && String(w.token || "").toLowerCase() === token.toLowerCase()
+      const ok = await _atomicAddWatchlistBoards(
+        [{ company: c.company || token, ats, token, domain_id, enabled: true }],
+        `Added ${c.company || token} (${ats}) to Watchlist!`
       );
-      if (!duplicate) {
-        watchlist.push({
+      if (ok) {
+        c.already_in_watchlist = true;
+        renderExpandWatchlistResults();
+      }
+    }
+
+    async function addAllExpandedCandidatesToWatchlist() {
+      const existing = getWatchlistArray();
+      const existingKeys = new Set(existing.map(w => `${String(w.ats || "").toLowerCase()}:${String(w.token || "").toLowerCase()}`));
+      const fallbackDom = document.getElementById("expandDomainSelect")?.value || "general-tech";
+      const toAdd = [];
+      for (const c of SCOUT_EXPAND_RESULTS) {
+        const ats = String(c.ats || "greenhouse").toLowerCase();
+        const token = String(c.token || "").trim();
+        if (!token) continue;
+        if (c.already_in_watchlist || existingKeys.has(`${ats}:${token.toLowerCase()}`)) continue;
+        toAdd.push({
           company: c.company || token,
           ats,
           token,
-          domain_id,
+          domain_id: c.domain_id || fallbackDom,
           enabled: true
         });
-        setWatchlistArray(pp, watchlist);
-        SCOUT_PROFILE = pp;
       }
-      await saveScoutProfile(`Added ${c.company || token} (${ats}) to Watchlist!`);
+      if (!toAdd.length) {
+        notify("All verified boards are already in your Watchlist.");
+        return;
+      }
+      const ok = await _atomicAddWatchlistBoards(toAdd);
+      if (ok) {
+        for (const c of SCOUT_EXPAND_RESULTS) c.already_in_watchlist = true;
+        renderExpandWatchlistResults();
+      }
+    }
+
+    async function runAutoPopulateWatchlists(source = "discover") {
+      const btnSetup = document.getElementById("btnSetupAutoPopWatchlist");
+      const btnScout = document.getElementById("btnScoutAutoPopWatchlist");
+      const setupResultsEl = document.getElementById("setupAutoPopResults");
+      const scoutResultsEl = document.getElementById("scoutAutoPopResults");
+      const targetResultsEl = source === "setup" ? setupResultsEl : scoutResultsEl;
+      const rolesInput = document.getElementById("setupAutoPopRolesInput");
+      const rawRoles = source === "setup" ? (rolesInput?.value || "").trim() : "";
+      const payload = { max_per_domain: 8, save_to_profile: true };
+      if (rawRoles) payload.target_roles = rawRoles;
+
+      const origSetupHtml = btnSetup ? btnSetup.innerHTML : "";
+      const origScoutHtml = btnScout ? btnScout.innerHTML : "";
+      if (btnSetup) {
+        btnSetup.disabled = true;
+        btnSetup.innerHTML = `${uiIcon("refresh")} <span>Auto-Populating Across Interests...</span>`;
+      }
+      if (btnScout) {
+        btnScout.disabled = true;
+        btnScout.innerHTML = `${uiIcon("refresh")} <span>Auto-Populating Across Interests...</span>`;
+      }
+      if (targetResultsEl) {
+        targetResultsEl.style.display = "flex";
+        targetResultsEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary);padding:6px 4px;">Using local AI &amp; live ATS endpoints to discover verified boards across all enabled passion domains...</div>`;
+      }
+      try {
+        const res = await apiFetch("/api/scout/auto-populate-watchlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          const errHtml = `<div style="font-size:12px;color:var(--danger);padding:6px;">${escapeHtml(data.error || "Auto-populate failed")}</div>`;
+          if (targetResultsEl) targetResultsEl.innerHTML = errHtml;
+          return;
+        }
+        _applyFreshPassionProfile(data.passion_profile);
+        const byDom = data.results_by_domain || {};
+        const domEntries = Object.values(byDom);
+        const summaryHtml = `
+          <div class="card-surface" style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-left:3px solid var(--good);background:var(--surface-sub);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <strong style="font-size:12.5px;color:var(--text);">Auto-Populated ${escapeHtml(String(data.total_added || 0))} New Verified ATS Boards Across ${escapeHtml(String(data.domains_processed || 0))} Interest Groups</strong>
+              <span class="badge good tnum">${escapeHtml(String(data.total_watchlist || 0))} Total Watchlist Boards</span>
+            </div>
+            ${domEntries.map(d => {
+              const added = Array.isArray(d.added_boards) ? d.added_boards : [];
+              const preview = added.length
+                ? added.map(b => `${escapeHtml(b.company || b.token)} (${escapeHtml(b.ats)})`).join(", ")
+                : `Already covered (${d.verified_candidates || 0} live verified)`;
+              return `<div style="font-size:11.5px;color:var(--text-secondary);line-height:1.45;"><strong style="color:var(--text);">${escapeHtml(d.domain_name || d.domain_id)}:</strong> +${escapeHtml(String(d.added_count || 0))} added — ${preview}</div>`;
+            }).join("")}
+          </div>
+        `;
+        if (setupResultsEl) {
+          setupResultsEl.style.display = "flex";
+          setupResultsEl.innerHTML = summaryHtml;
+        }
+        if (scoutResultsEl) {
+          scoutResultsEl.style.display = "flex";
+          scoutResultsEl.innerHTML = summaryHtml;
+        }
+        notify(`Auto-populated +${data.total_added || 0} verified boards (${data.total_watchlist || 0} total).`);
+      } catch (e) {
+        if (targetResultsEl) {
+          targetResultsEl.innerHTML = `<div style="font-size:12px;color:var(--danger);padding:6px;">Auto-populate error: ${escapeHtml(String(e))}</div>`;
+        }
+      } finally {
+        if (btnSetup) {
+          btnSetup.disabled = false;
+          btnSetup.innerHTML = origSetupHtml;
+        }
+        if (btnScout) {
+          btnScout.disabled = false;
+          btnScout.innerHTML = origScoutHtml;
+        }
+      }
     }
 
     function updateManualWatchlistTokenHint() {
@@ -6422,6 +6626,7 @@
       if (ats === "workday") tokenEl.placeholder = "tenant:wd1:site or paste Workday URL";
       else if (ats === "smartrecruiters") tokenEl.placeholder = "e.g. Canva";
       else if (ats === "bamboohr") tokenEl.placeholder = "e.g. company-subdomain";
+      else if (ats === "careers_page") tokenEl.placeholder = "https://company.com/careers";
       else tokenEl.placeholder = "e.g. strava";
     }
 
@@ -6449,19 +6654,14 @@
         return;
       }
 
-      const pp = syncScoutDomToDraft();
-      const watchlist = [...getWatchlistArray(pp)];
-      if (watchlist.some(w => String(w.ats || "").toLowerCase() === ats && String(w.token || "").toLowerCase() === token.toLowerCase())) {
-        notify(`${company} (${ats}:${token}) is already in your Watchlist.`);
-        return;
+      const ok = await _atomicAddWatchlistBoards(
+        [{ company, ats, token, domain_id, enabled: true }],
+        `Added ${company} (${ats}) to Watchlist!`
+      );
+      if (ok) {
+        if (compEl) compEl.value = "";
+        if (tokenEl) tokenEl.value = "";
       }
-
-      watchlist.push({ company, ats, token, domain_id, enabled: true });
-      setWatchlistArray(pp, watchlist);
-      SCOUT_PROFILE = pp;
-      if (compEl) compEl.value = "";
-      if (tokenEl) tokenEl.value = "";
-      await saveScoutProfile(`Added ${company} (${ats}) to Watchlist!`);
     }
 
     async function addResolvedAtsFromBtn(btn) {
@@ -6470,17 +6670,10 @@
       const token = (btn?.dataset?.token || "").trim();
       const domain_id = (btn?.dataset?.domainId || "general-tech").trim() || "general-tech";
       if (!company || !ats || !token) return;
-      const pp = syncScoutDomToDraft();
-      const watchlist = [...getWatchlistArray(pp)];
-      if (watchlist.some(w => String(w.ats || "").toLowerCase() === ats && String(w.token || "").toLowerCase() === token.toLowerCase())) {
-        notify(`${company} (${ats}) is already in your Watchlist.`);
-        return;
-      }
-      watchlist.push({ company, ats, token, domain_id, enabled: true });
-      setWatchlistArray(pp, watchlist);
-      SCOUT_PROFILE = pp;
-      await saveScoutProfile(`Added ${company} (${ats}:${token}) to Watchlist!`);
-      renderDiscoveredJobs();
+      await _atomicAddWatchlistBoards(
+        [{ company, ats, token, domain_id, enabled: true }],
+        `Added ${company} (${ats}:${token}) to Watchlist!`
+      );
     }
 
     async function toggleWatchlistBoard(idx, checked) {
@@ -8906,6 +9099,14 @@
       document.getElementById("setupScoutSummaryText").innerHTML =
         `Active Domains: <strong>${domains.filter(d => d.enabled !== false).length}</strong> · Watchlist ATS Boards: <strong>${watchlist.filter(w => w.enabled !== false).length}</strong> · Min Base Salary: <strong>$${Number(scout.min_base_salary || prefs.min_base_salary || 120000).toLocaleString()}</strong>` +
         (scout.career_north_star ? `<div style="margin-top:4px;color:var(--muted);">North Star: "${escapeHtml(scout.career_north_star)}"</div>` : "");
+      const rolesPopEl = document.getElementById("setupAutoPopRolesInput");
+      if (rolesPopEl && !rolesPopEl.value.trim()) {
+        const mergedRoles = [...new Set([
+          ...(Array.isArray(prefs.target_roles) ? prefs.target_roles : []),
+          ...(Array.isArray(scout.preferred_role_archetypes) ? scout.preferred_role_archetypes : [])
+        ])].slice(0, 8);
+        rolesPopEl.value = mergedRoles.join(", ");
+      }
 
       // Populate Step 5
       document.getElementById("setupSlackWebhook").value = sc.slack_webhook_url || "";
