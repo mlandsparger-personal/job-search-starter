@@ -60,6 +60,7 @@ from job_discovery import (  # noqa: E402
     _fetch_remotive_jobs,
     _fetch_workingnomads_jobs,
     _fetch_wwr_direct_ats_leads,
+    _is_non_software_industrial_role,
     _is_remote_or_utah,
     _local_linkedin_location,
     _normalize_track_id,
@@ -1537,6 +1538,9 @@ def _matches_scout_relevance(
     if any(ex in t_low for ex in EXCLUDE_TITLE_TERMS):
         return False
 
+    if _is_non_software_industrial_role(title, description):
+        return False
+
     return any(term in t_low for term in SCOUT_RELEVANCE_TERMS)
 
 
@@ -1655,7 +1659,8 @@ def _fetch_board_ashby(board: dict, domain_name: str, custom_query: str = "") ->
     results: List[dict] = []
     for j in data["jobs"]:
         title = (j.get("title") or "").strip()
-        is_rem = bool(j.get("isRemote") or str(j.get("workplaceType") or "").lower() == "remote")
+        wp = str(j.get("workplaceType") or "").strip()
+        is_rem = bool(j.get("isRemote") or wp.lower() == "remote")
         loc = (j.get("location") or ("Remote" if is_rem else "United States")).strip()
         sec_locs = [
             str(s.get("location") or "").strip()
@@ -1665,16 +1670,16 @@ def _fetch_board_ashby(board: dict, domain_name: str, custom_query: str = "") ->
         loc_combined = " | ".join([loc] + sec_locs) if sec_locs else loc
         desc = (j.get("descriptionPlain") or _strip_html(j.get("descriptionHtml") or "")).strip()
 
-        ok_loc, norm_loc = _is_remote_or_utah(loc, title, desc, is_remote_flag=is_rem)
+        ok_loc, norm_loc = _is_remote_or_utah(loc, title, desc, is_remote_flag=is_rem, workplace_type=wp)
         if not ok_loc and sec_locs:
             for sl in sec_locs:
-                ok_sec, norm_sec = _is_remote_or_utah(sl, title, desc, is_remote_flag=is_rem)
+                ok_sec, norm_sec = _is_remote_or_utah(sl, title, desc, is_remote_flag=is_rem, workplace_type=wp)
                 if ok_sec:
                     ok_loc, norm_loc = True, norm_sec
                     break
         if not ok_loc:
             # Also try combined string if remote/Utah appears in secondary
-            ok_loc, norm_loc = _is_remote_or_utah(loc_combined, title, desc, is_remote_flag=is_rem)
+            ok_loc, norm_loc = _is_remote_or_utah(loc_combined, title, desc, is_remote_flag=is_rem, workplace_type=wp)
         if not ok_loc:
             continue
         if not _matches_scout_relevance(title, desc, custom_query, company, domain_name):
@@ -1742,10 +1747,10 @@ def _fetch_board_lever(board: dict, domain_name: str, custom_query: str = "") ->
             parts.append(str(j.get("additionalPlain") or _strip_html(j.get("additional") or "")))
         desc = "\n\n".join(p.strip() for p in parts if p and p.strip())
 
-        ok_loc, norm_loc = _is_remote_or_utah(loc, title, desc, is_remote_flag=is_rem)
+        ok_loc, norm_loc = _is_remote_or_utah(loc, title, desc, is_remote_flag=is_rem, workplace_type=workplace)
         if not ok_loc and all_locs:
             for al in all_locs:
-                ok_al, norm_al = _is_remote_or_utah(al, title, desc, is_remote_flag=is_rem)
+                ok_al, norm_al = _is_remote_or_utah(al, title, desc, is_remote_flag=is_rem, workplace_type=workplace)
                 if ok_al:
                     ok_loc, norm_loc = True, norm_al
                     break
@@ -2353,6 +2358,7 @@ def _fetch_board_workday(board: dict, domain_name: str, custom_query: str = "") 
         posted = ""
         detail_loc = loc_text
         detail_rem = is_rem
+        detail_wp = ""
         job_url = f"https://{tenant}.{wd}.myworkdayjobs.com/{site}{ext_path}"
         req_key = ""
         if isinstance(detail, dict):
@@ -2365,14 +2371,15 @@ def _fetch_board_workday(board: dict, domain_name: str, custom_query: str = "") 
                 posted = str(jpi.get("startDate") or "")[:10]
                 if jpi.get("location"):
                     detail_loc = str(jpi["location"]).strip()
-                if str(jpi.get("remoteType") or "").lower() == "remote" or "remote" in detail_loc.lower():
+                detail_wp = str(jpi.get("remoteType") or "").strip()
+                if detail_wp.lower() == "remote" or "remote" in detail_loc.lower():
                     detail_rem = True
                 req_key = str(jpi.get("jobReqId") or jpi.get("id") or "")
         if not req_key:
             bfs = p.get("bulletFields") or []
             req_key = str(bfs[0] if bfs else _stable_id_hash(ext_path))
 
-        ok_final, final_loc = _is_remote_or_utah(detail_loc, title, desc, is_remote_flag=detail_rem)
+        ok_final, final_loc = _is_remote_or_utah(detail_loc, title, desc, is_remote_flag=detail_rem, workplace_type=detail_wp)
         if not ok_final:
             return None
         if not _matches_scout_relevance(title, desc, custom_query, company, domain_name):

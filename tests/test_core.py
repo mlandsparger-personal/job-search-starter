@@ -2544,6 +2544,86 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertTrue(saved_states)
         self.assertIn("msg-already-123", saved_states[-1]["notified_message_ids"])
 
+    def test_workplace_type_location_guards_and_industrial_automation_rejection(self) -> None:
+        import job_discovery
+
+        with mock.patch.object(
+            job_discovery,
+            "_load_profile_location_config",
+            return_value=("Pleasant Grove, UT", ["pleasant grove", "utah", "lehi"], ["UT"]),
+        ):
+            # 1. Ashby OnSite in US - California must be rejected even if JD blurb says "remote-first"
+            ok_ca, _ = job_discovery._is_remote_or_utah(
+                "US - California",
+                "Senior Staff Technical Program Manager, Observability",
+                "We are a remote-first company. #LI-Remote",
+                is_remote_flag=False,
+                workplace_type="OnSite",
+            )
+            self.assertFalse(ok_ca)
+
+            # 2. Workday Atlanta must be rejected even when JD has "Distributed Control System" + "site based"
+            industrial_jd = (
+                "Support our manufacturing facility with on-site industrial controls, PLC programming, "
+                "SCADA, DCS (Distributed Control System), cGMP compliance, and Factory Acceptance Test. "
+                "Candidate position is site based in Lithia Springs GA."
+            )
+            ok_atl, _ = job_discovery._is_remote_or_utah(
+                "Atlanta",
+                "Sr. Engineer- Automation",
+                industrial_jd,
+                is_remote_flag=False,
+            )
+            self.assertFalse(ok_atl)
+
+            # 3. Utah local on-site and genuine US remote remain allowed
+            ok_ut, _ = job_discovery._is_remote_or_utah(
+                "Pleasant Grove, UT",
+                "Senior DevOps Engineer",
+                "On-site role.",
+                is_remote_flag=False,
+                workplace_type="OnSite",
+            )
+            self.assertTrue(ok_ut)
+            ok_rem, _ = job_discovery._is_remote_or_utah(
+                "Remote - United States",
+                "Staff SRE",
+                "Kubernetes and OpenTelemetry.",
+                is_remote_flag=True,
+                workplace_type="Remote",
+            )
+            self.assertTrue(ok_rem)
+            ok_ca_rem, _ = job_discovery._is_remote_or_utah(
+                "US - California Remote",
+                "Director, Quality Engineering",
+                "Remote US quality leadership.",
+                is_remote_flag=True,
+            )
+            self.assertTrue(ok_ca_rem)
+
+        # 4. Industrial PLC/SCADA/cGMP roles rejected while software QA Automation is accepted
+        self.assertTrue(job_discovery._is_non_software_industrial_role("Sr. Engineer- Automation", industrial_jd))
+        self.assertFalse(
+            passion_scout._matches_scout_relevance(
+                "Sr. Engineer- Automation",
+                industrial_jd,
+                "",
+                "BioManufacturingCo",
+                "Animals / Conservation / Plants",
+            )
+        )
+        sw_qa_jd = "Own Playwright and Pytest E2E test suites in GitHub Actions CI/CD pipelines testing REST APIs."
+        self.assertFalse(job_discovery._is_non_software_industrial_role("Senior QA Automation Engineer", sw_qa_jd))
+        self.assertTrue(
+            passion_scout._matches_scout_relevance(
+                "Senior QA Automation Engineer",
+                sw_qa_jd,
+                "",
+                "SaaSCo",
+                "General Tech",
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

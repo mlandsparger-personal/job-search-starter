@@ -328,14 +328,68 @@ def _local_linkedin_location() -> str:
     return "United States"
 
 
+_US_MAJOR_CITIES = (
+    "Atlanta", "Austin", "Boston", "Charlotte", "Chicago", "Columbus", "Dallas",
+    "Denver", "Detroit", "Houston", "Indianapolis", "Las Vegas", "Los Angeles",
+    "Miami", "Minneapolis", "Nashville", "New York", "New York City", "NYC",
+    "Orlando", "Philadelphia", "Phoenix", "Pittsburgh", "Portland", "Raleigh",
+    "San Antonio", "San Diego", "San Francisco", "San Jose", "Seattle",
+    "St. Louis", "Tampa", "Washington",
+)
+_US_STATE_ABBR_RE = re.compile(r",\s*(?:" + "|".join(_US_STATE_MAP.keys()) + r")\b")
+_US_FULL_STATE_OR_CITY_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(v) for v in _US_STATE_MAP.values()) + "|"
+    + "|".join(re.escape(c) for c in _US_MAJOR_CITIES) + r")\b",
+    re.IGNORECASE,
+)
+
+
 def _has_specific_us_city_state(loc_text: str) -> bool:
-    return bool(re.search(r",\s*(?:" + "|".join(_US_STATE_MAP.keys()) + r")\b", loc_text or ""))
+    txt = loc_text or ""
+    return bool(_US_STATE_ABBR_RE.search(txt) or _US_FULL_STATE_OR_CITY_RE.search(txt))
 
 
 REMOTE_PATTERN = re.compile(
-    r"\b(remote|work from home|wfh|telecommute|distributed|anywhere in the u\.?s\.?)\b",
+    r"\b(remote|work from home|wfh|telecommute|fully distributed|distributed team|distributed workforce|anywhere in the u\.?s\.?)\b",
     re.IGNORECASE,
 )
+
+_INDUSTRIAL_TITLE_RE = re.compile(
+    r"\b(?:plc|scada|controls engineer|manufacturing engineer|process engineer|"
+    r"chemical engineer|mechanical engineer|electrical engineer|industrial engineer|"
+    r"packaging engineer|bioprocess|facilities engineer|plant engineer|"
+    r"quality control technician|lab technician|laboratory technician)\b",
+    re.IGNORECASE,
+)
+_INDUSTRIAL_JD_SIGNALS_RE = re.compile(
+    r"\b(?:plc|programmable logic controller|scada|distributed control system|cgmp|"
+    r"good manufacturing practice|isa-88|isa-95|gamp|factory acceptance test|"
+    r"site acceptance test|installation qualification|operational qualification|"
+    r"performance qualification|instrumentation and control|industrial controls|"
+    r"manufacturing facility|cleanroom|bioreactor|monoclonal antibody|"
+    r"lift and carry|personal protective equipment|building automation systems|"
+    r"chemical engineering)\b",
+    re.IGNORECASE,
+)
+_SOFTWARE_QA_CLOUD_SIGNALS_RE = re.compile(
+    r"\b(?:playwright|selenium|cypress|kubernetes|terraform|datadog|prometheus|"
+    r"grafana|ci/cd|pytest|github actions|oneroster|salesforce|rest api|"
+    r"microservices|golang|typescript|javascript)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_non_software_industrial_role(title: str, description: str = "") -> bool:
+    """Reject manufacturing, PLC/SCADA, bioprocess, and physical controls automation roles."""
+    if _INDUSTRIAL_TITLE_RE.search(title or ""):
+        return True
+    desc = description or ""
+    if not desc:
+        return False
+    ind_hits = {m.group(0).lower() for m in _INDUSTRIAL_JD_SIGNALS_RE.finditer(desc)}
+    if len(ind_hits) >= 2 and not _SOFTWARE_QA_CLOUD_SIGNALS_RE.search(desc):
+        return True
+    return False
 
 
 def _is_remote_or_utah(
@@ -343,6 +397,7 @@ def _is_remote_or_utah(
     title: str,
     description: str = "",
     is_remote_flag: bool = False,
+    workplace_type: str = "",
 ) -> tuple[bool, str]:
     """
     Strictly enforce that a job is EITHER:
@@ -357,6 +412,11 @@ def _is_remote_or_utah(
     # 1. Always allow configured local city/state roles
     if _matches_configured_local(loc_title):
         return True, loc_clean
+
+    # 1b. Explicitly reject ATS-flagged non-remote workplace types (OnSite / Hybrid / In-Office)
+    wp_low = str(workplace_type or "").strip().lower()
+    if wp_low in ("onsite", "on-site", "in-office", "in office", "hybrid") and not is_remote_flag:
+        return False, loc_clean
 
     # 2. Reject international / non-US locations unless US is also explicitly in location
     if any(f_loc in loc_title for f_loc in NON_US_LOCATIONS):
@@ -381,7 +441,7 @@ def _is_remote_or_utah(
     if re.search(r"\b(on-?site|in-?office|hybrid)\b", loc_title):
         return False, loc_clean
 
-    # 5. If location is a specific non-local US city/state (e.g. "Austin, TX", "San Francisco, CA")
+    # 5. If location is a specific non-local US city/state (e.g. "Austin, TX", "US - California", "Atlanta")
     # and does NOT say Remote in location or title, reject it.
     if _has_specific_us_city_state(loc_clean) and not _matches_configured_local(loc_clean.lower()):
         return False, loc_clean
@@ -393,8 +453,14 @@ def _is_remote_or_utah(
 
     desc_low = (description or "").lower()
     if REMOTE_PATTERN.search(desc_low):
-        # Make sure it doesn't say "not a remote position" or "100% on-site"
-        if not re.search(r"\b(not a remote|no remote|100% on-?site|must work on-?site|on-?site only)\b", desc_low):
+        # Make sure the JD does not specify an on-site/manufacturing requirement
+        if not re.search(
+            r"\b(not a remote|not remote|no remote|100% on-?site|must work on-?site|on-?site only|"
+            r"position is site[- ]based|role is site[- ]based|is an on-?site (?:role|position)|"
+            r"this (?:role|position) is (?:on-?site|in-?office|hybrid)|all on-?site|"
+            r"expected to be on-?site|work on-?site at|physical position requirements|manufacturing facility)\b",
+            desc_low,
+        ):
             return True, f"Remote ({loc_clean or 'United States'})"
 
     return False, loc_clean
@@ -420,6 +486,9 @@ def _matches_role_relevance(title: str, description: str, custom_query: str = ""
         return all(qt in combined for qt in q_terms)
 
     if any(ex in t_low for ex in EXCLUDE_TITLE_TERMS):
+        return False
+
+    if _is_non_software_industrial_role(title, description):
         return False
 
     return any(term in t_low for term in RELEVANCE_TERMS)
@@ -735,11 +804,12 @@ def _fetch_ashby_board(board: dict, custom_query: str = "") -> List[dict]:
     results = []
     for j in data["jobs"]:
         title = (j.get("title") or "").strip()
-        is_rem = bool(j.get("isRemote") or str(j.get("workplaceType") or "").lower() == "remote")
+        wp = str(j.get("workplaceType") or "").strip()
+        is_rem = bool(j.get("isRemote") or wp.lower() == "remote")
         loc = (j.get("location") or ("Remote" if is_rem else "United States")).strip()
         desc = (j.get("descriptionPlain") or _strip_html(j.get("descriptionHtml") or "")).strip()
 
-        ok_loc, norm_loc = _is_remote_or_utah(loc, title, desc, is_remote_flag=is_rem)
+        ok_loc, norm_loc = _is_remote_or_utah(loc, title, desc, is_remote_flag=is_rem, workplace_type=wp)
         if not ok_loc:
             continue
         if not _matches_role_relevance(title, desc, custom_query, company):
@@ -1899,7 +1969,8 @@ def _probe_company_ats_jobs(ats: str, token: str) -> Optional[List[dict]]:
             return None
         out = []
         for j in jobs:
-            is_rem = bool(j.get("isRemote") or str(j.get("workplaceType") or "").lower() == "remote")
+            wp = str(j.get("workplaceType") or "").strip()
+            is_rem = bool(j.get("isRemote") or wp.lower() == "remote")
             loc = (j.get("location") or ("Remote" if is_rem else "United States")).strip()
             sec = [str(s.get("location") or "").strip() for s in (j.get("secondaryLocations") or []) if isinstance(s, dict) and s.get("location")]
             if sec and "remote" not in loc.lower() and any("remote" in sl.lower() for sl in sec):
@@ -1912,6 +1983,7 @@ def _probe_company_ats_jobs(ats: str, token: str) -> Optional[List[dict]]:
                 "location": loc,
                 "url": (j.get("jobUrl") or j.get("applyUrl") or f"https://jobs.ashbyhq.com/{qt}").strip(),
                 "is_remote": is_rem,
+                "workplace_type": wp,
                 "posted_at": (j.get("publishedAt") or "")[:10],
                 "jd_text": desc[:6000],
                 "salary_range": comp_sum or _extract_salary_safe(desc),
@@ -1928,7 +2000,8 @@ def _probe_company_ats_jobs(ats: str, token: str) -> Optional[List[dict]]:
             if not isinstance(j, dict):
                 continue
             cats = j.get("categories") or {}
-            is_rem = str(j.get("workplaceType") or "").lower() == "remote"
+            wp = str(j.get("workplaceType") or "").strip()
+            is_rem = wp.lower() == "remote"
             loc = str(cats.get("location") or ("Remote" if is_rem else "United States")).strip()
             desc = str(j.get("descriptionPlain") or _strip_html(j.get("description") or "")).strip()
             sr = j.get("salaryRange") or {}
@@ -1952,6 +2025,7 @@ def _probe_company_ats_jobs(ats: str, token: str) -> Optional[List[dict]]:
                 "location": loc,
                 "url": (j.get("hostedUrl") or j.get("applyUrl") or f"https://jobs.lever.co/{qt}").strip(),
                 "is_remote": is_rem,
+                "workplace_type": wp,
                 "posted_at": posted,
                 "jd_text": desc[:6000],
                 "salary_range": sal_str or _extract_salary_safe(desc),
@@ -2135,6 +2209,7 @@ def resolve_direct_ats_job(company: str, role: str, jd_hint: str = "") -> Option
             item.get("title") or "",
             "",
             is_remote_flag=bool(item.get("is_remote")),
+            workplace_type=str(item.get("workplace_type") or ""),
         )
         exact_boost = 1 if (item.get("title") or "").strip().lower() == role.strip().lower() else 0
         scored_cands.append(((round(ov, 2), 1 if ok_pre else 0, exact_boost), item))
@@ -2221,6 +2296,7 @@ def resolve_direct_ats_job(company: str, role: str, jd_hint: str = "") -> Option
         resolved_title,
         resolved_jd,
         is_remote_flag=resolved_rem,
+        workplace_type=str(best.get("workplace_type") or ""),
     )
     if not ok_final:
         return {"rejected_location": True}
@@ -3395,6 +3471,8 @@ def load_cached_discovered_jobs() -> dict:
                 ):
                     continue
                 j["company"] = _clean_company_name(j.get("company") or "")
+                if _is_non_software_industrial_role(j.get("role", ""), j.get("jd_text", "")):
+                    continue
                 dedupe_key = (slugify(j.get("company") or ""), slugify(j.get("role") or ""))
                 if dedupe_key in seen_comp_role:
                     continue
