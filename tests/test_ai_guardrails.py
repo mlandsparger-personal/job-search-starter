@@ -248,7 +248,7 @@ class TestAntiHallucinationGuardrails(unittest.TestCase):
     def test_tailor_ai_prompt_includes_passion_and_projects_context(self) -> None:
         captured_prompt: dict = {}
 
-        def _fake_cli(prompt: str, timeout_sec: int = 85):
+        def _fake_cli(prompt: str, timeout_sec: int = 85, **_kwargs):
             captured_prompt["text"] = prompt
             return None
 
@@ -983,6 +983,72 @@ class TestAiOptOutEnforcement(unittest.TestCase):
             gemini_bin="/bin/gemini",
         )
         self.assertEqual([c[0] for c in cmds_explicit_gemini], ["/bin/gemini", "/bin/agy", "/bin/claude"])
+
+        # Preserve '-p, prompt' at [1:3], omit unsupported '--effort', and set print-timeout buffer to 10s
+        agy_default = cmds_auto_with_agy[0]
+        self.assertEqual(agy_default[1:3], ["-p", "hello"])
+        self.assertNotIn("--effort", agy_default)
+        self.assertEqual(agy_default[agy_default.index("--print-timeout") + 1], "80s")
+
+        cmds_tailor = resume_tailor._build_ai_cli_candidates(
+            prompt="tailor me",
+            pref="auto",
+            timeout_sec=210,
+            agy_bin="/bin/agy",
+        )
+        agy_tailor = cmds_tailor[0]
+        self.assertEqual(agy_tailor[1:3], ["-p", "tailor me"])
+        self.assertNotIn("--effort", agy_tailor)
+        self.assertEqual(agy_tailor[agy_tailor.index("--print-timeout") + 1], "200s")
+
+    def test_run_local_ai_cli_retries_on_timeout_and_discards_partial_exit3(self) -> None:
+        complete_out = "===RESUME_MD===\n# Candidate Name\n" + ("Valid resume bullet content. " * 25)
+        partial_out = "===RESUME_MD===\n# Truncated partial output " + ("x" * 500)
+
+        calls = []
+
+        def _fake_retry_success(cmd, **kwargs):
+            calls.append(list(cmd))
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    3,
+                    stdout=partial_out,
+                    stderr="[agy] print timeout after 2m5s with turn in progress; returning partial output",
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout=complete_out, stderr="")
+
+        with (
+            mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(True, "auto")),
+            mock.patch.object(resume_tailor, "_resolve_local_ai_binaries", return_value=("/bin/agy", "", "")),
+            mock.patch.object(resume_tailor.subprocess, "run", side_effect=_fake_retry_success),
+        ):
+            res = resume_tailor._run_local_ai_cli("Tailor prompt", timeout_sec=210)
+
+        self.assertEqual(res, complete_out.strip())
+        self.assertEqual(len(calls), 2)
+
+        # Partial output on repeated exit code 3 must always be discarded (returns None)
+        calls.clear()
+
+        def _fake_always_exit3(cmd, **kwargs):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(
+                cmd,
+                3,
+                stdout=partial_out,
+                stderr="[agy] print timeout after 2m5s with turn in progress; returning partial output",
+            )
+
+        with (
+            mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(True, "auto")),
+            mock.patch.object(resume_tailor, "_resolve_local_ai_binaries", return_value=("/bin/agy", "", "")),
+            mock.patch.object(resume_tailor.subprocess, "run", side_effect=_fake_always_exit3),
+        ):
+            res_none = resume_tailor._run_local_ai_cli("Tailor prompt", timeout_sec=210)
+
+        self.assertIsNone(res_none)
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

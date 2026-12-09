@@ -509,7 +509,7 @@ def _build_ai_cli_candidates(
     Prefers `agy` over legacy `gemini` in `auto` mode because `gemini-cli` individual
     OAuth hits `IneligibleTierError`.
     """
-    agy_print_timeout = f"{max(10, int(timeout_sec) - 5)}s"
+    agy_print_timeout = f"{max(10, int(timeout_sec) - 10)}s"
     cmd_map: Dict[str, List[str]] = {}
     if agy_bin:
         cmd_map["agy"] = [
@@ -558,7 +558,11 @@ def _ai_output_has_error(out: str) -> bool:
     )
 
 
-def _run_local_ai_cli(prompt: str, timeout_sec: int = 95) -> Optional[str]:
+def _run_local_ai_cli(
+    prompt: str,
+    timeout_sec: int = 120,
+    max_timeout_retries: int = 1,
+) -> Optional[str]:
     """Run installed local AI CLI (`agy`, `claude`, or `gemini`) in headless mode, honoring ai_settings."""
     enabled, pref = _get_ai_preferences()
     if not enabled or pref == "none":
@@ -580,33 +584,55 @@ def _run_local_ai_cli(prompt: str, timeout_sec: int = 95) -> Optional[str]:
 
     for cmd in candidates:
         cli_name = Path(cmd[0]).name
-        try:
-            proc = subprocess.run(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=timeout_sec,
-                cwd=str(sandbox_dir),
-                env=child_env,
-            )
-            out = (proc.stdout or "").strip()
-            if proc.returncode == 0 and len(out) > 400 and not _ai_output_has_error(out):
-                return out
-            err_src = (proc.stderr or out or "").strip().splitlines()
-            err_msg = err_src[0][:160] if err_src else f"short/empty output ({len(out)} chars)"
-            print(
-                f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
-                f"[ResumeTailor AI Warning] {cli_name} exited {proc.returncode}: {err_msg}",
-                flush=True,
-            )
-        except Exception as exc:
-            print(
-                f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
-                f"[ResumeTailor AI Warning] {cli_name} failed: {str(exc)[:140]}",
-                flush=True,
-            )
-            continue
+        attempts = 1 + (max(0, int(max_timeout_retries)) if cli_name == "agy" else 0)
+        for attempt in range(attempts):
+            t0 = time.monotonic()
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_sec,
+                    cwd=str(sandbox_dir),
+                    env=child_env,
+                )
+                elapsed = time.monotonic() - t0
+                out = (proc.stdout or "").strip()
+                if proc.returncode == 0 and len(out) > 400 and not _ai_output_has_error(out):
+                    return out
+                err_src = (proc.stderr or out or "").strip().splitlines()
+                err_msg = err_src[0][:160] if err_src else f"short/empty output ({len(out)} chars)"
+                print(
+                    f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
+                    f"[ResumeTailor AI Warning] {cli_name} exited {proc.returncode} "
+                    f"(elapsed={elapsed:.1f}s prompt_chars={len(prompt)} attempt={attempt + 1}/{attempts}): {err_msg}",
+                    flush=True,
+                )
+                is_timeout = proc.returncode == 3 or "print timeout" in err_msg.lower() or "timed out" in err_msg.lower()
+                if is_timeout and attempt + 1 < attempts:
+                    continue
+                break
+            except subprocess.TimeoutExpired as exc:
+                elapsed = time.monotonic() - t0
+                print(
+                    f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
+                    f"[ResumeTailor AI Warning] {cli_name} failed "
+                    f"(elapsed={elapsed:.1f}s prompt_chars={len(prompt)} attempt={attempt + 1}/{attempts}): {str(exc)[:140]}",
+                    flush=True,
+                )
+                if attempt + 1 < attempts:
+                    continue
+                break
+            except Exception as exc:
+                elapsed = time.monotonic() - t0
+                print(
+                    f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
+                    f"[ResumeTailor AI Warning] {cli_name} failed "
+                    f"(elapsed={elapsed:.1f}s prompt_chars={len(prompt)} attempt={attempt + 1}/{attempts}): {str(exc)[:140]}",
+                    flush=True,
+                )
+                break
     return None
 
 
@@ -1321,16 +1347,16 @@ CANDIDATE PASSION & DOMAIN ALIGNMENT CONTEXT:
 {proj_lines}{story_bank_block}
 
 JOB DESCRIPTION:
-{clean_jd[:7000]}
+{clean_jd[:5500]}
 
 COMPANY RESEARCH CONTEXT:
-{(company_research_md or '')[:1600]}
+{(company_research_md or '')[:1200]}
 
 STARTING TRACK RESUME:
 {base_md[:6000]}
 
 CANONICAL SOURCE OF TRUTH (MASTER RESUME):
-{master_md[:7000]}
+{master_md[:8000]}
 
 NON-NEGOTIABLE GUARDRAILS:
 1. ZERO FABRICATION: ONLY cite employers, schools, titles, projects, and date ranges present in the CANONICAL MASTER RESUME above. Never invent any employer, school, project, metric, or date.
@@ -1356,7 +1382,7 @@ Return ONLY the two documents delimited exactly by these two markers and nothing
 ===COVER_LETTER_MD===
 (full tailored cover letter markdown)"""
 
-        raw_out = _run_local_ai_cli(prompt, timeout_sec=130)
+        raw_out = _run_local_ai_cli(prompt, timeout_sec=210)
         if raw_out and "===RESUME_MD===" in raw_out and "===COVER_LETTER_MD===" in raw_out:
             try:
                 res_part = raw_out.split("===RESUME_MD===", 1)[1].split("===COVER_LETTER_MD===", 1)[0].strip()
