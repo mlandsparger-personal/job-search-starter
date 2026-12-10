@@ -3014,6 +3014,17 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 "resume_track": "edtech-integration-resume",
                 "matched_keywords": ["OneRoster", "REST API", "SSO", "Kubernetes"],
             }
+            app_vesta = {
+                "slug": "vesta-innovations-inc-technical-integration-specialist",
+                "company": "Vesta Innovations Inc.",
+                "role": "Technical Integration Specialist",
+                "status": "Applied",
+                "applied_date": "2026-12-01",
+                "fit_score": 100,
+                "resume_track": "edtech-integration-resume",
+                "job_url": "https://jobicy.com/jobs/165190-technical-integration-specialist",
+                "matched_keywords": ["MISMO", "REST API"],
+            }
             app_stealth = {
                 "slug": "shared-later-product-qa-engineer",
                 "company": "Shared Later",
@@ -3045,11 +3056,29 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 "resume_track": "sre-cloudops-resume",
             }
             (apps_dir / app_sweet["slug"]).mkdir(parents=True)
+            (apps_dir / app_vesta["slug"]).mkdir(parents=True)
             (apps_dir / app_stealth["slug"]).mkdir(parents=True)
             (apps_dir / app_fresh["slug"]).mkdir(parents=True)
             (apps_dir / app_rejected["slug"]).mkdir(parents=True)
+            (apps_dir / app_vesta["slug"] / "job-description.md").write_text(
+                "Vesta is modern mortgage origination infrastructure for lenders.\nTechnical Integration Specialist.\n",
+                encoding="utf-8",
+            )
+            (apps_dir / app_sweet["slug"] / "timeline.json").write_text(
+                json.dumps(
+                    [
+                        {"sender": "no-reply@ashbyhq.com", "type": "email"},
+                        {"sender": "Jordan Taylor <jordan.taylor@example.org>", "type": "email"},
+                        {"sender": "Alex Rivera <arivera@acmeedtech.com>", "type": "email"},
+                    ]
+                ),
+                encoding="utf-8",
+            )
             tracker_path = tracker_dir / "applications.json"
-            tracker_path.write_text(json.dumps({"applications": [app_sweet, app_stealth, app_fresh, app_rejected]}), encoding="utf-8")
+            tracker_path.write_text(
+                json.dumps({"applications": [app_sweet, app_vesta, app_stealth, app_fresh, app_rejected]}),
+                encoding="utf-8",
+            )
 
             ref_day = datetime.date(2026, 12, 10)
             with (
@@ -3064,20 +3093,22 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 mock.patch.object(email_sender, "load_tracker", side_effect=job_manager.load_tracker),
                 mock.patch.object(email_sender, "save_tracker", side_effect=job_manager.save_tracker),
             ):
+                # 1. Unverified company falls back to company search (not noisy global people keyword search)
+                #    AND auto-extracts real human Gmail contact while ignoring no-reply/ATS/candidate self-sender
                 kit = email_sender.build_hiring_manager_outreach_kit(app_sweet["slug"], app_rec=app_sweet, today=ref_day)
                 self.assertEqual(kit["days_silent"], 9)
                 self.assertTrue(kit["needs_followup"])
                 self.assertTrue(kit["is_sweet_spot"])
                 self.assertFalse(kit["is_stealth_company"])
+                self.assertFalse(kit["linkedin_company_verified"])
                 self.assertEqual(kit["search_company"], "Acme EdTech")
+                self.assertEqual(kit["company_domain"], "acmeedtech.com")
                 self.assertLessEqual(len(kit["linkedin_connect_note"]), 295)
-                self.assertIn("linkedin.com/search/results/people/", kit["linkedin_hm_url"])
-                self.assertIn("origin=GLOBAL_SEARCH_HEADER", kit["linkedin_hm_url"])
-                self.assertIn("%22Acme%20EdTech%22", kit["linkedin_hm_url"])
-                self.assertNotIn("LLC", kit["linkedin_hm_url"])
-                self.assertIn("Implementation", kit["linkedin_hm_url"])
-                self.assertIn("Recruiter", kit["linkedin_recruiter_url"])
-                self.assertIn("linkedin.com/search/results/people/", kit["linkedin_people_url"])
+                self.assertIn("linkedin.com/search/results/companies/", kit["linkedin_company_search_url"])
+                self.assertEqual(kit["linkedin_hm_url"], kit["linkedin_company_search_url"])
+                self.assertNotIn("LLC", kit["linkedin_company_search_url"])
+                self.assertEqual(kit["followup_email"]["to"], "arivera@acmeedtech.com")
+                self.assertTrue(kit["followup_email"]["body"].startswith("Hi Alex,"))
                 self.assertIn("mail.google.com/mail/", kit["followup_email"]["gmail_compose_url"])
                 combined_drafts = " ".join([
                     kit["linkedin_connect_note"],
@@ -3087,6 +3118,36 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertNotIn("20+ yrs", combined_drafts)
                 self.assertNotIn("80%", combined_drafts)
 
+                # 2. Resolve company website + LinkedIn company page (ignoring ATS LinkedIn badges)
+                fake_vesta_html = (
+                    "<html><head><title>Vesta | Modern Mortgage Origination</title></head>"
+                    "<body><p>Vesta powers mortgage lenders nationwide.</p>"
+                    "<a href='https://www.linkedin.com/company/ashby'>ATS</a>"
+                    "<a href='https://www.linkedin.com/company/usevesta'>LinkedIn</a>"
+                    "<a href='mailto:careers@vesta.com'>Careers</a></body></html>"
+                )
+
+                def _fake_http_get(url: str, timeout: int = 6) -> str:
+                    if "vesta.com" in url:
+                        return fake_vesta_html
+                    raise OSError("not found")
+
+                with mock.patch.object(email_sender, "_http_get_text", side_effect=_fake_http_get):
+                    res_vesta = email_sender.resolve_company_outreach_profile(
+                        app_vesta["slug"], persist=True, use_network=True, app_rec=app_vesta
+                    )
+                self.assertTrue(res_vesta["ok"])
+                self.assertEqual(res_vesta["company_domain"], "vesta.com")
+                self.assertEqual(res_vesta["linkedin_company_url"], "https://www.linkedin.com/company/usevesta")
+                self.assertEqual(res_vesta["public_outreach_emails"], ["careers@vesta.com"])
+                vkit = res_vesta["outreach_kit"]
+                self.assertTrue(vkit["linkedin_company_verified"])
+                self.assertEqual(vkit["linkedin_hm_url"], "https://www.linkedin.com/company/usevesta/people/?keywords=engineering")
+                self.assertEqual(vkit["linkedin_recruiter_url"], "https://www.linkedin.com/company/usevesta/people/?keywords=recruiter")
+                self.assertEqual(vkit["linkedin_people_url"], "https://www.linkedin.com/company/usevesta/people/")
+                self.assertEqual(vkit["followup_email"]["to"], "careers@vesta.com")
+
+                # 3. Stealth company clears LinkedIn people searches cleanly
                 stealth_kit = email_sender.build_hiring_manager_outreach_kit(app_stealth["slug"], app_rec=app_stealth, today=ref_day)
                 self.assertTrue(stealth_kit["is_stealth_company"])
                 self.assertEqual(stealth_kit["linkedin_hm_url"], "")
@@ -3096,11 +3157,12 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertIn("stealth", stealth_kit["stealth_note"].lower())
                 self.assertEqual(stealth_kit["job_url"], app_stealth["job_url"])
 
-                # Identifiable company sorts before stealth/confidential listing even when stealth has higher fit score
-                q = email_sender.get_followup_queue([app_stealth, app_sweet, app_fresh, app_rejected], min_days=5, today=ref_day)
-                self.assertEqual([item["slug"] for item in q], [app_sweet["slug"], app_stealth["slug"]])
+                # 4. Identifiable companies sort before stealth/confidential listing even when stealth has higher fit score
+                all_apps_now = job_manager.load_tracker()["applications"]
+                q = email_sender.get_followup_queue(all_apps_now, min_days=5, today=ref_day)
+                self.assertEqual([item["slug"] for item in q], [app_vesta["slug"], app_sweet["slug"], app_stealth["slug"]])
 
-                # Logging a LinkedIn outreach clears the sweet-spot item from queue immediately
+                # Logging LinkedIn outreach clears sweet-spot items from queue immediately
                 log_res = email_sender.log_outreach_touchpoint(
                     app_sweet["slug"],
                     channel="linkedin_connect",
@@ -3110,7 +3172,7 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertTrue(log_res["ok"])
                 updated_apps = job_manager.load_tracker()["applications"]
                 q_after = email_sender.get_followup_queue(updated_apps, min_days=5, today=ref_day)
-                self.assertEqual([item["slug"] for item in q_after], [app_stealth["slug"]])
+                self.assertEqual([item["slug"] for item in q_after], [app_vesta["slug"], app_stealth["slug"]])
 
     def test_resume_tailor_strips_legacy_edu_years_and_adds_selected_impact(self) -> None:
         base_md = (

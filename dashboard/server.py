@@ -42,6 +42,8 @@ from email_sender import (  # noqa: E402
     get_default_update_email,
     get_followup_queue,
     log_outreach_touchpoint,
+    resolve_company_outreach_profile,
+    resolve_followup_companies_batch,
     send_or_draft_application_email,
 )
 from gdrive_sync import (  # noqa: E402
@@ -1599,6 +1601,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return
 
+            if path == "/api/outreach/resolve-batch":
+                try:
+                    raw_limit = int(body.get("limit") or 20)
+                except (TypeError, ValueError):
+                    raw_limit = 20
+                res = resolve_followup_companies_batch(
+                    limit=max(1, min(30, raw_limit)),
+                    force=bool(body.get("force", False)),
+                )
+                self._send_json(res, status=200)
+                return
+
             if path == "/api/story-bank/save":
                 raw_content = body.get("content") if "content" in body else body.get("story_bank_md", "")
                 res = story_bank.save_story_bank_markdown(str(raw_content or ""))
@@ -1730,6 +1744,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
 
                 res = tailor_application_materials(slug, fetch_url=fetch_url, use_ai=True, force_track=force_track)
+                self._send_json(res, status=200 if res.get("ok") else 404)
+                return
+
+            if path.startswith("/api/app/") and path.endswith("/outreach/resolve"):
+                slug = path.split("/api/app/", 1)[1].rsplit("/outreach/resolve", 1)[0].strip("/")
+                res = resolve_company_outreach_profile(slug, persist=True, use_network=True)
                 self._send_json(res, status=200 if res.get("ok") else 404)
                 return
 

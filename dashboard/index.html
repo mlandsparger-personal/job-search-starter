@@ -2030,6 +2030,7 @@
             <span class="badge mid" id="followupQueueCountBadge">0 silent</span>
           </span>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="chip" id="btnResolveFollowupCompanies" onclick="resolveFollowupCompaniesBatch()">Resolve Company LinkedIn</button>
             <button type="button" class="chip" id="btnFollowupArchiveToggle" onclick="toggleFollowupArchiveMode()">Show 21d+ Archive</button>
           </div>
         </h3>
@@ -2438,16 +2439,32 @@
             </span>
             <span class="badge blue" id="outreachStageBadge">Outreach Ready</span>
           </h3>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;">
+            <strong>How to use (30 sec):</strong> 1. Open verified company staff on LinkedIn to spot a Hiring Manager or Recruiter &rarr; 2. Copy the note to Connect, <em>or</em> paste their name below for corporate email guesses &rarr; 3. Click <strong>Log Sent</strong>.
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:var(--radius-sm);background:var(--surface-2);border:1px solid var(--border);">
+            <div id="outreachCompanyMeta" style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;flex-wrap:wrap;"></div>
+            <button type="button" class="chip" id="btnResolveAppOutreach" onclick="resolveCurrentAppOutreach()"><svg class="ui-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> <span>Find Company &amp; Contacts</span></button>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <a id="outreachHmLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Find Hiring Manager</a>
-            <a id="outreachRecruiterLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Find Recruiter</a>
-            <a id="outreachPeopleLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> All People</a>
-            <a id="outreachNetworkLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 1st/2nd° Connections</a>
+            <a id="outreachHmLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Hiring Mgr (Current Staff)</a>
+            <a id="outreachRecruiterLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Recruiter (Current Staff)</a>
+            <a id="outreachPeopleLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> All Current Staff</a>
+            <a id="outreachCompanySearchLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill" style="display:none;"><svg class="ui-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Find Company on LinkedIn &rarr; People Tab</a>
+            <a id="outreachNetworkLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 1st/2nd° Network</a>
             <button type="button" class="secondary" onclick="openEmailModal('followup')" style="margin-left:auto;">
               <svg class="ui-icon" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> <span>Open Follow-Up Email Draft</span>
             </button>
           </div>
           <div id="outreachStealthNotice" style="display:none;padding:9px 12px;border-radius:var(--radius-sm);background:var(--warn-dim);border:1px solid rgba(245,158,11,0.3);font-size:12px;color:var(--text-secondary);align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"></div>
+          <div id="outreachContactHelper" style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--radius-sm);background:var(--surface-2);border:1px solid var(--border);">
+            <div id="outreachKnownContactsList" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <label class="form-label" for="outreachContactNameInput" style="margin:0;white-space:nowrap;">Target Contact:</label>
+              <input type="text" id="outreachContactNameInput" oninput="onOutreachContactNameChange()" placeholder="Paste Hiring Manager name from LinkedIn (e.g. Sarah Chen)..." style="flex:1;min-width:220px;" />
+            </div>
+            <div id="outreachEmailGuessesRow" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"></div>
+          </div>
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <label class="form-label" for="outreachConnectNote" style="margin:0;">LinkedIn Connect Note (300-char limit)</label>
@@ -7833,7 +7850,7 @@
           : `Show All Silent + 21d Archive (${queue.length})`;
       }
       if (metaEl) {
-        metaEl.textContent = "Cold applications rarely break through after 5–7 days without a human nudge. Pick the highest-fit role below to find the Hiring Manager or Recruiter on LinkedIn, copy a tailored connect note, and log the touchpoint.";
+        metaEl.innerHTML = "<strong>Step 1:</strong> Open the company's verified LinkedIn People tab to find a Hiring Manager or Recruiter &rarr; <strong>Step 2:</strong> Copy the LinkedIn note (or open the workspace to enter their name for corporate email guesses) &rarr; <strong>Step 3:</strong> Click <strong>Log Sent</strong>.";
       }
 
       listEl.innerHTML = visible.map(it => {
@@ -7842,18 +7859,28 @@
         const hmUrl = getSafeHttpUrl(it.linkedin_hm_url);
         const recUrl = getSafeHttpUrl(it.linkedin_recruiter_url);
         const pplUrl = getSafeHttpUrl(it.linkedin_people_url);
-        const netUrl = getSafeHttpUrl(it.linkedin_network_url);
+        const compSearchUrl = getSafeHttpUrl(it.linkedin_company_search_url);
         const postUrl = getSafeHttpUrl(it.job_url);
-        const searchLinksHtml = it.is_stealth_company
-          ? (postUrl
-              ? `<a href="${escapeAttr(postUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Stealth/confidential company — check original posting for hiring team">${uiIcon("external", true)} Check Job Posting</a>`
-              : `<span style="font-size:11.5px;color:var(--muted);padding:0 6px;">Hidden company</span>`)
-          : `
-              <a href="${escapeAttr(hmUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search likely Hiring Managers on LinkedIn">${uiIcon("user", true)} Hiring Mgr</a>
-              <a href="${escapeAttr(recUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search Technical Recruiters on LinkedIn">${uiIcon("search", true)} Recruiter</a>
-              <a href="${escapeAttr(pplUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Browse all employees at company on LinkedIn">${uiIcon("user", true)} All People</a>
-              <a href="${escapeAttr(netUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Find 1st & 2nd degree connections at company">${uiIcon("sparkles", true)} Network</a>
-            `;
+        let searchLinksHtml = "";
+        if (it.is_stealth_company) {
+          searchLinksHtml = postUrl
+            ? `<a href="${escapeAttr(postUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Stealth/confidential company — check original posting for hiring team">${uiIcon("external", true)} Check Job Posting</a>`
+            : `<span style="font-size:11.5px;color:var(--muted);padding:0 6px;">Hidden company</span>`;
+        } else if (it.linkedin_company_verified) {
+          searchLinksHtml = `
+            <a href="${escapeAttr(hmUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Current ${escapeAttr(it.hm_keyword || "team")} staff at ${escapeAttr(it.company)}">${uiIcon("user", true)} Hiring Mgr</a>
+            <a href="${escapeAttr(recUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Current recruiters at ${escapeAttr(it.company)}">${uiIcon("search", true)} Recruiter</a>
+            <a href="${escapeAttr(pplUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="All current employees on ${escapeAttr(it.company)}'s LinkedIn page">${uiIcon("user", true)} All Staff</a>
+          `;
+        } else {
+          searchLinksHtml = `
+            <a href="${escapeAttr(compSearchUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Find ${escapeAttr(it.company)} company page on LinkedIn, then click People">${uiIcon("search", true)} Find Company Page</a>
+            <button type="button" class="chip" onclick="resolveSingleOutreachFromQueue('${escapeAttr(it.slug)}', this)" title="Automatically locate official website, LinkedIn company page &amp; domain">${uiIcon("refresh", true)} <span>Resolve</span></button>
+          `;
+        }
+        const knownTo = (it.followup_email && it.followup_email.to) ? String(it.followup_email.to).trim() : "";
+        const emailTitle = knownTo ? `Draft follow-up email (${knownTo})` : "Open follow-up email draft";
+        const knownDot = knownTo ? `<span style="width:6px;height:6px;border-radius:50%;background:var(--success);display:inline-block;"></span>` : "";
         return `
           <div class="card-surface" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;">
             <div style="flex:1;min-width:220px;cursor:pointer;" onclick="openApp('${escapeAttr(it.slug)}');showAppSubtab('timeline');">
@@ -7868,12 +7895,70 @@
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               ${searchLinksHtml}
               <button type="button" class="chip" onclick="copyFollowupNoteFromQueue('${escapeAttr(it.slug)}')">${uiIcon("copy", true)} <span>Copy Note</span></button>
-              <button type="button" class="chip" onclick="openFollowupEmailFromQueue('${escapeAttr(it.slug)}')">${uiIcon("mail", true)} <span>Email</span></button>
+              <button type="button" class="chip" onclick="openFollowupEmailFromQueue('${escapeAttr(it.slug)}')" title="${escapeAttr(emailTitle)}">${knownDot}${uiIcon("mail", true)} <span>Email</span></button>
               <button type="button" class="chip active" onclick="logOutreachFromQueue('${escapeAttr(it.slug)}', this)">${uiIcon("check", true)} <span>Log Sent</span></button>
             </div>
           </div>
         `;
       }).join("");
+    }
+
+    async function resolveFollowupCompaniesBatch() {
+      const btn = document.getElementById("btnResolveFollowupCompanies");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Resolving Company Pages...";
+      }
+      notify("Resolving official company websites, domains & LinkedIn pages...");
+      try {
+        const res = await apiFetch("/api/outreach/resolve-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ limit: 25 })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await loadState(true);
+          notify(`Resolved ${data.resolved || 0} companies (${data.found_linkedin || 0} LinkedIn pages, ${data.found_domain || 0} domains)!`);
+        } else {
+          alert(data.error || "Could not resolve companies");
+        }
+      } catch (e) {
+        alert("Resolution error: " + e.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Resolve Company LinkedIn";
+        }
+      }
+    }
+
+    async function resolveSingleOutreachFromQueue(slug, btnEl = null) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await apiFetch(`/api/app/${encodeURIComponent(slug)}/outreach/resolve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await loadState(true);
+          if (data.linkedin_company_url) {
+            notify(`Verified LinkedIn company page: ${data.linkedin_company_url}`);
+          } else if (data.company_domain) {
+            notify(`Resolved domain @${data.company_domain} (LinkedIn company page not listed).`);
+          } else {
+            notify("Could not automatically confirm company page — use Find Company Page on LinkedIn.");
+          }
+        } else {
+          alert(data.error || "Could not resolve company");
+        }
+      } catch (e) {
+        alert("Resolve error: " + e.message);
+      } finally {
+        if (btnEl && btnEl.isConnected) btnEl.disabled = false;
+      }
     }
 
     function copyFollowupNoteFromQueue(slug) {
@@ -7913,23 +7998,29 @@
       }
     }
 
-    function openEmailModal(kind = "update") {
+    function openEmailModal(kind = "update", overrideTo = "", overrideName = "") {
       if (!CURRENT_APP_DATA) return;
       const meta = CURRENT_APP_DATA.meta || {};
       const ia = meta.interview_action || {};
-      let draft = CURRENT_APP_DATA.default_update_email || {};
+      let srcDraft = CURRENT_APP_DATA.default_update_email || {};
       if (kind === "interview_reply" && ia.draft_reply) {
-        draft = ia.draft_reply;
+        srcDraft = ia.draft_reply;
         document.getElementById("emailModalTitle").textContent = `Reply to Interview Invite — ${meta.company}`;
       } else if (kind === "followup" && CURRENT_APP_DATA.outreach_kit && CURRENT_APP_DATA.outreach_kit.followup_email) {
-        draft = CURRENT_APP_DATA.outreach_kit.followup_email;
+        srcDraft = CURRENT_APP_DATA.outreach_kit.followup_email;
         document.getElementById("emailModalTitle").textContent = `Follow-Up Email — ${meta.company}`;
       } else {
         document.getElementById("emailModalTitle").textContent = `Send / Draft Updated V3 Resume Email — ${meta.company}`;
       }
-      document.getElementById("emailToInput").value = draft.to || "";
-      document.getElementById("emailSubjectInput").value = draft.subject || "";
-      document.getElementById("emailBodyInput").value = draft.body || "";
+      const typedName = ((overrideName || (document.getElementById("outreachContactNameInput") && document.getElementById("outreachContactNameInput").value) || "")).trim();
+      const firstName = typedName ? typedName.split(/\s+/)[0].replace(/[^A-Za-z'-]/g, "") : "";
+      let bodyText = String(srcDraft.body || "");
+      if (firstName) {
+        bodyText = bodyText.replace(/^Hi [^,\n]+,/, `Hi ${firstName},`);
+      }
+      document.getElementById("emailToInput").value = (overrideTo || srcDraft.to || "").trim();
+      document.getElementById("emailSubjectInput").value = srcDraft.subject || "";
+      document.getElementById("emailBodyInput").value = bodyText;
       document.getElementById("emailModal").style.display = "flex";
     }
 
@@ -8315,6 +8406,8 @@
       }
     }
 
+    let CURRENT_OUTREACH_BASE = { note: "", inmail: "", kit: null };
+
     function renderAppOutreachKit(kit) {
       const card = document.getElementById("appOutreachKitCard");
       if (!card || !kit) {
@@ -8322,42 +8415,212 @@
         return;
       }
       card.style.display = "flex";
+      CURRENT_OUTREACH_BASE = {
+        note: String(kit.linkedin_connect_note || ""),
+        inmail: String(kit.linkedin_inmail || ""),
+        kit
+      };
+
       const badge = document.getElementById("outreachStageBadge");
       if (badge) {
         const st = kit.followup_stage || "day0";
         badge.className = st === "recent" ? "badge good" : (st === "day7" ? "badge mid" : (st === "day14" ? "badge blue" : "badge blue"));
         badge.textContent = kit.stage_label || "Outreach Ready";
       }
+
+      const compMetaEl = document.getElementById("outreachCompanyMeta");
+      const resolveBtn = document.getElementById("btnResolveAppOutreach");
+      if (compMetaEl) {
+        if (kit.is_stealth_company) {
+          compMetaEl.innerHTML = `<span class="badge mid">Stealth / Confidential Listing</span>`;
+        } else {
+          const parts = [];
+          if (kit.linkedin_company_verified && kit.linkedin_company_url) {
+            const safeLi = getSafeHttpUrl(kit.linkedin_company_url);
+            parts.push(`<span class="badge good">${uiIcon("check", true)} Verified LinkedIn Page</span>`);
+            if (safeLi) {
+              const liLabel = kit.linkedin_company_url.replace(/^https?:\/\/(www\.)?/, "");
+              parts.push(`<a href="${escapeAttr(safeLi)}" target="_blank" rel="noopener noreferrer" style="color:var(--link);text-decoration:none;">${escapeHtml(liLabel)}</a>`);
+            }
+          } else {
+            parts.push(`<span class="badge mid">LinkedIn Page Unverified</span>`);
+          }
+          if (kit.company_domain) {
+            parts.push(`<span class="badge blue">@${escapeHtml(kit.company_domain)}</span>`);
+          }
+          if (kit.company_website) {
+            const safeWeb = getSafeHttpUrl(kit.company_website);
+            if (safeWeb) {
+              parts.push(`<a href="${escapeAttr(safeWeb)}" target="_blank" rel="noopener noreferrer" style="color:var(--text-secondary);text-decoration:none;">${escapeHtml(kit.company_website.replace(/^https?:\/\//, ""))}</a>`);
+            }
+          }
+          if (!kit.linkedin_company_verified && !kit.company_domain) {
+            parts.push(`<span>Click <strong>Find Company &amp; Contacts</strong> to locate their LinkedIn staff tab &amp; domain.</span>`);
+          }
+          compMetaEl.innerHTML = parts.join(" ");
+        }
+      }
+      if (resolveBtn) {
+        resolveBtn.style.display = kit.is_stealth_company ? "none" : "inline-flex";
+      }
+
       const hm = document.getElementById("outreachHmLink");
       const rec = document.getElementById("outreachRecruiterLink");
       const ppl = document.getElementById("outreachPeopleLink");
+      const compSearch = document.getElementById("outreachCompanySearchLink");
       const net = document.getElementById("outreachNetworkLink");
       const stealthEl = document.getElementById("outreachStealthNotice");
       const isStealth = Boolean(kit.is_stealth_company);
       if (isStealth) {
-        [hm, rec, ppl, net].forEach(el => { if (el) el.style.display = "none"; });
+        [hm, rec, ppl, compSearch, net].forEach(el => { if (el) el.style.display = "none"; });
         if (stealthEl) {
           const postUrl = getSafeHttpUrl(kit.job_url);
           const noteTxt = escapeHtml(kit.stealth_note || "Stealth or confidential company listing — check the original job posting for hiring contacts.");
           stealthEl.innerHTML = `<span>${noteTxt}</span>${postUrl ? `<a href="${escapeAttr(postUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill">${uiIcon("external", true)} Check Original Job Posting</a>` : ""}`;
           stealthEl.style.display = "flex";
         }
-      } else {
+      } else if (kit.linkedin_company_verified) {
         [hm, rec, ppl, net].forEach(el => { if (el) el.style.display = "inline-flex"; });
+        if (compSearch) compSearch.style.display = "none";
         if (hm) hm.href = getSafeHttpUrl(kit.linkedin_hm_url) || "https://www.linkedin.com/";
         if (rec) rec.href = getSafeHttpUrl(kit.linkedin_recruiter_url) || "https://www.linkedin.com/";
         if (ppl) ppl.href = getSafeHttpUrl(kit.linkedin_people_url) || "https://www.linkedin.com/";
         if (net) net.href = getSafeHttpUrl(kit.linkedin_network_url) || "https://www.linkedin.com/";
-        if (stealthEl) {
-          stealthEl.style.display = "none";
-          stealthEl.innerHTML = "";
+        if (stealthEl) { stealthEl.style.display = "none"; stealthEl.innerHTML = ""; }
+      } else {
+        [hm, rec, ppl].forEach(el => { if (el) el.style.display = "none"; });
+        if (compSearch) {
+          compSearch.style.display = "inline-flex";
+          compSearch.href = getSafeHttpUrl(kit.linkedin_company_search_url) || "https://www.linkedin.com/";
         }
+        if (net) {
+          net.style.display = "inline-flex";
+          net.href = getSafeHttpUrl(kit.linkedin_network_url) || "https://www.linkedin.com/";
+        }
+        if (stealthEl) { stealthEl.style.display = "none"; stealthEl.innerHTML = ""; }
       }
+
+      const nameInput = document.getElementById("outreachContactNameInput");
+      if (nameInput) nameInput.value = "";
+      renderKnownContactsRow(kit);
+      renderOutreachEmailGuesses("");
+
       const cnEl = document.getElementById("outreachConnectNote");
-      if (cnEl) cnEl.value = kit.linkedin_connect_note || "";
+      if (cnEl) cnEl.value = CURRENT_OUTREACH_BASE.note;
       const dmEl = document.getElementById("outreachInmailText");
-      if (dmEl) dmEl.value = kit.linkedin_inmail || "";
+      if (dmEl) dmEl.value = CURRENT_OUTREACH_BASE.inmail;
       updateOutreachCharCount();
+    }
+
+    function renderKnownContactsRow(kit) {
+      const container = document.getElementById("outreachKnownContactsList");
+      if (!container || !kit) return;
+      const contacts = Array.isArray(kit.known_contacts) ? kit.known_contacts : [];
+      const pubEmails = Array.isArray(kit.public_outreach_emails) ? kit.public_outreach_emails : [];
+      const chips = [];
+      for (const c of contacts) {
+        const em = String(c.email || "").trim();
+        const nm = String(c.name || "").trim();
+        if (!em) continue;
+        const lbl = nm && nm.toLowerCase() !== em.toLowerCase() ? `${nm} <${em}>` : em;
+        chips.push(`<button type="button" class="chip active" onclick="openEmailModal('followup', '${escapeAttr(em)}', '${escapeAttr(nm)}')" title="Pre-fill follow-up email to this known Gmail contact">${uiIcon("mail", true)} <span>${escapeHtml(lbl)}</span></button>`);
+      }
+      for (const pe of pubEmails) {
+        const em = String(pe || "").trim();
+        if (!em || contacts.some(c => String(c.email || "").toLowerCase() === em.toLowerCase())) continue;
+        chips.push(`<button type="button" class="chip" onclick="openEmailModal('followup', '${escapeAttr(em)}', '')" title="Public team email found on company site">${uiIcon("mail", true)} <span>${escapeHtml(em)}</span></button>`);
+      }
+      if (!chips.length) {
+        container.innerHTML = `<span style="font-size:11.5px;color:var(--muted);">No direct human recruiter email in Gmail yet (ATS portals send from no-reply). Paste a name from LinkedIn below to draft a note or generate corporate email formats.</span>`;
+      } else {
+        container.innerHTML = `<span style="font-size:11.5px;font-weight:600;color:var(--success);">Known Contacts:</span>` + chips.join("");
+      }
+    }
+
+    function renderOutreachEmailGuesses(fullName) {
+      const row = document.getElementById("outreachEmailGuessesRow");
+      const kit = CURRENT_OUTREACH_BASE.kit;
+      if (!row || !kit) return;
+      const cleanName = String(fullName || "").trim();
+      const parts = cleanName.split(/\s+/).map(p => p.replace(/[^a-zA-Z0-9'-]/g, "")).filter(Boolean);
+      const domain = String(kit.company_domain || "").trim().toLowerCase();
+      if (!cleanName) {
+        row.innerHTML = domain
+          ? `<span style="font-size:11.5px;color:var(--muted);">Enter First &amp; Last name above to generate <code>@${escapeHtml(domain)}</code> email patterns + personalized greeting.</span>`
+          : `<span style="font-size:11.5px;color:var(--muted);">Enter a name above to personalize your LinkedIn Connect Note &amp; InMail DM${kit.is_stealth_company ? "" : " (click Find Company & Contacts for @domain patterns)"}.</span>`;
+        return;
+      }
+      const f = (parts[0] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const l = parts.length > 1 ? (parts[parts.length - 1] || "").toLowerCase().replace(/[^a-z0-9]/g, "") : "";
+      if (!domain) {
+        row.innerHTML = `<span style="font-size:11.5px;color:var(--success);">Personalized drafts for <strong>${escapeHtml(cleanName)}</strong>.</span>`;
+        return;
+      }
+      if (!f || !l) {
+        row.innerHTML = `<span style="font-size:11.5px;color:var(--muted);">Add last name to generate full <code>@${escapeHtml(domain)}</code> patterns.</span>`;
+        return;
+      }
+      const patterns = [`${f}.${l}@${domain}`, `${f[0]}${l}@${domain}`, `${f}@${domain}`];
+      const googleQuery = encodeURIComponent(`"${cleanName}" "@${domain}"`);
+      const googleUrl = `https://www.google.com/search?q=${googleQuery}`;
+      row.innerHTML =
+        `<span style="font-size:11.5px;color:var(--text-secondary);font-weight:600;">Email guesses (unverified patterns):</span>` +
+        patterns.map(addr => `<button type="button" class="chip" onclick="openEmailModal('followup', '${escapeAttr(addr)}', '${escapeAttr(cleanName)}')" title="Open Follow-Up Email Draft with ${escapeAttr(addr)}">${uiIcon("mail", true)} <span>${escapeHtml(addr)}</span></button>`).join("") +
+        `<a href="${escapeAttr(googleUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Verify corporate email pattern via Google Search">${uiIcon("search", true)} Verify on Google</a>`;
+    }
+
+    function onOutreachContactNameChange() {
+      const inp = document.getElementById("outreachContactNameInput");
+      const rawName = ((inp && inp.value) || "").trim();
+      const firstName = rawName ? rawName.split(/\s+/)[0].replace(/[^A-Za-z'-]/g, "") : "";
+
+      const cnEl = document.getElementById("outreachConnectNote");
+      if (cnEl) {
+        let note = CURRENT_OUTREACH_BASE.note || "";
+        if (firstName) {
+          note = note.replace(/^Hi(?:\s*—|\s+[^,]+,)/, `Hi ${firstName} —`);
+        }
+        cnEl.value = note;
+      }
+      const dmEl = document.getElementById("outreachInmailText");
+      if (dmEl) {
+        let dm = CURRENT_OUTREACH_BASE.inmail || "";
+        if (firstName) {
+          dm = dm.replace(/^Hi [^,\n]+,/, `Hi ${firstName},`);
+        }
+        dmEl.value = dm;
+      }
+      updateOutreachCharCount();
+      renderOutreachEmailGuesses(rawName);
+    }
+
+    async function resolveCurrentAppOutreach() {
+      if (!CURRENT_SLUG) return;
+      const btn = document.getElementById("btnResolveAppOutreach");
+      if (btn) btn.disabled = true;
+      notify("Searching company website, domain & LinkedIn page...");
+      try {
+        const res = await apiFetch(`/api/app/${encodeURIComponent(CURRENT_SLUG)}/outreach/resolve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (CURRENT_APP_DATA && data.outreach_kit) {
+            CURRENT_APP_DATA.outreach_kit = data.outreach_kit;
+          }
+          renderAppOutreachKit(data.outreach_kit || null);
+          await loadState(true);
+          notify(data.linkedin_company_url ? `Found verified LinkedIn page: ${data.linkedin_company_url}` : (data.company_domain ? `Resolved domain @${data.company_domain}` : "Finished company lookup."));
+        } else {
+          alert(data.error || "Lookup failed");
+        }
+      } catch (e) {
+        alert("Lookup error: " + e.message);
+      } finally {
+        if (btn && btn.isConnected) btn.disabled = false;
+      }
     }
 
     function updateOutreachCharCount() {
