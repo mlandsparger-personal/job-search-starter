@@ -817,6 +817,10 @@
       grid-template-columns: 1.15fr 1fr;
       gap: 16px;
     }
+    .pipeline-charts-grid > .panel-box {
+      min-width: 0;
+      overflow: hidden;
+    }
     @media (max-width: 980px) {
       .pipeline-charts-grid { grid-template-columns: 1fr; }
     }
@@ -824,18 +828,34 @@
       display: flex;
       align-items: flex-end;
       gap: 8px;
-      height: 132px;
-      padding: 10px 4px 4px 4px;
+      width: 100%;
+      max-width: 100%;
+      height: 146px;
+      padding: 10px 6px 8px 6px;
       border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+    .bar-chart::-webkit-scrollbar {
+      height: 6px;
+    }
+    .bar-chart::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .bar-chart::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 999px;
     }
     .bar-col {
-      flex: 1;
+      flex: 1 0 32px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: flex-end;
       height: 100%;
-      min-width: 24px;
+      min-width: 32px;
     }
     .bar-val {
       font-size: 11px;
@@ -1982,6 +2002,10 @@
               <svg class="ui-icon" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
               <span>Applications Submitted Over Time</span>
             </span>
+            <div style="display:inline-flex;align-items:center;gap:4px;">
+              <button type="button" class="chip active" id="btnTimelineDaily" onclick="setPipelineTimelineMode('daily')">Daily</button>
+              <button type="button" class="chip" id="btnTimelineWeekly" onclick="setPipelineTimelineMode('weekly')">Weekly</button>
+            </div>
           </h3>
           <div id="pipelineTimelineChart" class="bar-chart"></div>
         </div>
@@ -4721,6 +4745,24 @@
       }
     }
 
+    let PIPELINE_TIMELINE_MODE = localStorage.getItem("jobsearch_timeline_mode") === "weekly" ? "weekly" : "daily";
+
+    function _weekStartKey(dateStr) {
+      const m = String(dateStr || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) return dateStr;
+      const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      const day = dt.getUTCDay();
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      dt.setUTCDate(dt.getUTCDate() + diffToMon);
+      return dt.toISOString().slice(0, 10);
+    }
+
+    function setPipelineTimelineMode(mode) {
+      PIPELINE_TIMELINE_MODE = mode === "weekly" ? "weekly" : "daily";
+      localStorage.setItem("jobsearch_timeline_mode", PIPELINE_TIMELINE_MODE);
+      renderPipelineDetails();
+    }
+
     function renderPipelineDetails() {
       const apps = (STATE.tracker && STATE.tracker.applications) || [];
       const badgeEl = document.getElementById("navPipelineCount");
@@ -4748,10 +4790,17 @@
         `;
       }
 
+      const btnDaily = document.getElementById("btnTimelineDaily");
+      const btnWeekly = document.getElementById("btnTimelineWeekly");
+      if (btnDaily) btnDaily.classList.toggle("active", PIPELINE_TIMELINE_MODE === "daily");
+      if (btnWeekly) btnWeekly.classList.toggle("active", PIPELINE_TIMELINE_MODE === "weekly");
+
       const dateCounts = {};
       apps.forEach(a => {
         const d = (a.applied_date || "").trim();
-        if (d) dateCounts[d] = (dateCounts[d] || 0) + 1;
+        if (!d) return;
+        const bucket = PIPELINE_TIMELINE_MODE === "weekly" ? _weekStartKey(d) : d;
+        dateCounts[bucket] = (dateCounts[bucket] || 0) + 1;
       });
       const sortedDates = Object.keys(dateCounts).sort();
       const chartEl = document.getElementById("pipelineTimelineChart");
@@ -4760,17 +4809,24 @@
           chartEl.innerHTML = `<div style="color:var(--muted);font-size:12px;margin:auto;">No submitted dates recorded yet.</div>`;
         } else {
           const maxCount = Math.max(...sortedDates.map(d => dateCounts[d]), 1);
+          const isWeekly = PIPELINE_TIMELINE_MODE === "weekly";
           chartEl.innerHTML = sortedDates.map(d => {
             const cnt = dateCounts[d];
             const hPct = Math.max(12, Math.round((cnt / maxCount) * 85));
+            const titleTxt = isWeekly ? `Week of ${d}: ${cnt} application(s)` : `${d}: ${cnt} application(s)`;
+            const lblTxt = isWeekly ? `Wk ${d.slice(5)}` : d.slice(5);
             return `
-              <div class="bar-col" title="${d}: ${cnt} application(s)">
+              <div class="bar-col" title="${escapeAttr(titleTxt)}">
                 <div class="bar-val">${cnt}</div>
                 <div class="bar-fill" style="height:${hPct}px;"></div>
-                <div class="bar-lbl">${d.slice(5)}</div>
+                <div class="bar-lbl">${escapeHtml(lblTxt)}</div>
               </div>
             `;
           }).join("");
+          chartEl.scrollLeft = chartEl.scrollWidth;
+          requestAnimationFrame(() => {
+            chartEl.scrollLeft = chartEl.scrollWidth;
+          });
         }
       }
 
