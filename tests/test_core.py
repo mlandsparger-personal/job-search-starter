@@ -3147,6 +3147,17 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertEqual(vkit["linkedin_people_url"], "https://www.linkedin.com/company/usevesta/people/")
                 self.assertEqual(vkit["followup_email"]["to"], "careers@vesta.com")
 
+                # Verify leading-'w' domains preserve 'w' via removeprefix("www.")
+                w_rec = {
+                    "slug": "w-prefix-co",
+                    "company": "Willow",
+                    "role": "Platform Engineer",
+                    "status": "Applied",
+                    "job_url": "https://www.willowcloud.com/careers/1",
+                }
+                w_kit = email_sender.build_hiring_manager_outreach_kit("w-prefix-co", app_rec=w_rec, today=ref_day)
+                self.assertEqual(w_kit["company_domain"], "willowcloud.com")
+
                 # 3. Stealth company clears LinkedIn people searches cleanly
                 stealth_kit = email_sender.build_hiring_manager_outreach_kit(app_stealth["slug"], app_rec=app_stealth, today=ref_day)
                 self.assertTrue(stealth_kit["is_stealth_company"])

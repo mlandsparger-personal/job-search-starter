@@ -480,7 +480,7 @@ def _clean_company_for_search(company: str) -> str:
 
 
 def _host_is_ats_or_board(host: str) -> bool:
-    h = str(host or "").lower().lstrip("www.")
+    h = str(host or "").lower().removeprefix("www.")
     if not h:
         return True
     return any(h == d or h.endswith("." + d) for d in _ATS_JOB_HOST_SUFFIXES)
@@ -572,7 +572,7 @@ def _extract_public_emails_from_html(html_text: str, domain: str = "") -> List[s
     prefixes = ("careers", "jobs", "talent", "recruiting", "recruitment", "people", "hr", "hello", "team")
     found: List[str] = []
     seen = set()
-    dom_low = str(domain or "").lower().lstrip("www.")
+    dom_low = str(domain or "").lower().removeprefix("www.")
     for m in re.finditer(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b", html.unescape(html_text)):
         addr = m.group(1).lower()
         local, host = addr.rsplit("@", 1)
@@ -650,6 +650,7 @@ def resolve_company_outreach_profile(
     persist: bool = True,
     use_network: bool = True,
     app_rec: Optional[dict] = None,
+    force: bool = False,
 ) -> dict:
     """Resolve official domain, website, LinkedIn company page, and public outreach contacts."""
     rec = app_rec if isinstance(app_rec, dict) else load_application_record(slug)
@@ -682,23 +683,31 @@ def resolve_company_outreach_profile(
     jd_text = jd_path.read_text(encoding="utf-8", errors="replace") if jd_path.exists() else ""
     cr_text = cr_path.read_text(encoding="utf-8", errors="replace") if cr_path.exists() else ""
 
-    company_website = str(rec.get("company_website") or "").strip()
-    company_domain = str(rec.get("company_domain") or "").strip().lower()
-    linkedin_company_url = str(rec.get("linkedin_company_url") or "").strip()
-    public_emails: List[str] = [
-        str(e).strip().lower() for e in (rec.get("public_outreach_emails") or []) if str(e).strip()
-    ]
+    company_website = "" if force else str(rec.get("company_website") or "").strip()
+    company_domain = "" if force else str(rec.get("company_domain") or "").strip().lower()
+    linkedin_company_url = "" if force else str(rec.get("linkedin_company_url") or "").strip()
+    public_emails: List[str] = (
+        []
+        if force
+        else [str(e).strip().lower() for e in (rec.get("public_outreach_emails") or []) if str(e).strip()]
+    )
 
-    # 1. Local signals: non-freemail sender domains, company-research website, direct job_url host
+    # 1. Local signals: non-freemail sender domains, direct non-ATS job_url host, company-research website
     for hc in human_contacts:
         addr = hc.get("email") or ""
         if "@" in addr:
-            dom = addr.rsplit("@", 1)[1].lower().lstrip("www.")
+            dom = addr.rsplit("@", 1)[1].lower().removeprefix("www.")
             if dom and dom not in _FREEMAIL_DOMAINS and not _host_is_ats_or_board(dom):
                 company_domain = company_domain or dom
                 if not company_website:
                     company_website = f"https://{dom}"
                 break
+
+    if not company_website and job_url.startswith("http"):
+        host = urllib.parse.urlparse(job_url).netloc.lower()
+        if host and not _host_is_ats_or_board(host):
+            company_website = f"https://{host}"
+            company_domain = company_domain or host.removeprefix("www.")
 
     if not company_website and cr_text:
         m_web = re.search(r"\*\*Official Website:\*\*\s*(https?://\S+)", cr_text)
@@ -707,13 +716,7 @@ def resolve_company_outreach_profile(
             host = urllib.parse.urlparse(cand_w).netloc.lower()
             if host and not _host_is_ats_or_board(host):
                 company_website = f"https://{host}"
-                company_domain = company_domain or host.lstrip("www.")
-
-    if not company_website and job_url.startswith("http"):
-        host = urllib.parse.urlparse(job_url).netloc.lower()
-        if host and not _host_is_ats_or_board(host):
-            company_website = f"https://{host}"
-            company_domain = company_domain or host.lstrip("www.")
+                company_domain = company_domain or host.removeprefix("www.")
 
     if not linkedin_company_url and cr_text:
         linkedin_company_url = _extract_linkedin_company_from_html(cr_text, company=company)
@@ -776,7 +779,7 @@ def resolve_company_outreach_profile(
                 if _homepage_matches_company(page, company, jd_keywords, require_jd_overlap=req_jd):
                     parsed = urllib.parse.urlparse(purl)
                     company_website = f"{parsed.scheme}://{parsed.netloc}"
-                    company_domain = company_domain or parsed.netloc.lower().lstrip("www.")
+                    company_domain = company_domain or parsed.netloc.lower().removeprefix("www.")
                     fetched_pages.append(page)
                     found_li = _extract_linkedin_company_from_html(page, company=company)
                     if found_li and not linkedin_company_url:
@@ -803,7 +806,7 @@ def resolve_company_outreach_profile(
                         page = _http_get_text(site_url, timeout=5)
                         if _homepage_matches_company(page, company, jd_keywords, require_jd_overlap=bool(jd_keywords)):
                             company_website = site_url
-                            company_domain = company_domain or host.lstrip("www.")
+                            company_domain = company_domain or host.removeprefix("www.")
                             fetched_pages.append(page)
                             if not linkedin_company_url:
                                 linkedin_company_url = _extract_linkedin_company_from_html(page, company=company)
@@ -992,16 +995,16 @@ def build_hiring_manager_outreach_kit(
         for hc in known_contacts:
             addr = hc.get("email") or ""
             if "@" in addr:
-                dom = addr.rsplit("@", 1)[1].lower().lstrip("www.")
+                dom = addr.rsplit("@", 1)[1].lower().removeprefix("www.")
                 if dom and dom not in _FREEMAIL_DOMAINS and not _host_is_ats_or_board(dom):
                     company_domain = dom
                     break
         if not company_domain and company_website.startswith("http"):
-            company_domain = urllib.parse.urlparse(company_website).netloc.lower().lstrip("www.")
+            company_domain = urllib.parse.urlparse(company_website).netloc.lower().removeprefix("www.")
         elif not company_domain and str(rec.get("job_url") or "").startswith("http"):
             j_host = urllib.parse.urlparse(str(rec.get("job_url"))).netloc.lower()
             if j_host and not _host_is_ats_or_board(j_host):
-                company_domain = j_host.lstrip("www.")
+                company_domain = j_host.removeprefix("www.")
                 company_website = company_website or f"https://{j_host}"
 
     linkedin_company_url = str(rec.get("linkedin_company_url") or "").strip()
@@ -1282,7 +1285,7 @@ def resolve_followup_companies_batch(limit: int = 20, force: bool = False) -> di
         workers = min(5, len(targets))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futs = {
-                pool.submit(resolve_company_outreach_profile, slug, False, True, rec): slug
+                pool.submit(resolve_company_outreach_profile, slug, False, True, rec, force): slug
                 for slug, rec in targets
             }
             for fut in as_completed(futs):
@@ -1294,32 +1297,69 @@ def resolve_followup_companies_batch(limit: int = 20, force: bool = False) -> di
                 except Exception:
                     continue
 
+    # Propagate verified company info across sibling records for the same normalized company name
+    shared_by_company: Dict[str, dict] = {}
+    for a in apps:
+        cname = _clean_company_for_search(str(a.get("company") or "")).lower()
+        if not cname or _is_stealth_company(cname):
+            continue
+        li = str(a.get("linkedin_company_url") or "").strip()
+        dom = str(a.get("company_domain") or "").strip()
+        web = str(a.get("company_website") or "").strip()
+        if li or dom:
+            slot = shared_by_company.setdefault(cname, {})
+            if li:
+                slot["linkedin_company_url"] = li
+            if dom:
+                slot["company_domain"] = dom
+            if web:
+                slot["company_website"] = web
+    for slug, res in results_by_slug.items():
+        rec = by_slug.get(slug) or {}
+        cname = _clean_company_for_search(str(rec.get("company") or "")).lower()
+        if not cname:
+            continue
+        slot = shared_by_company.setdefault(cname, {})
+        for key in ("linkedin_company_url", "company_domain", "company_website"):
+            val = str(res.get(key) or "").strip()
+            if val:
+                slot[key] = val
+
     found_linkedin = 0
     found_domain = 0
-    if results_by_slug:
+    if results_by_slug or shared_by_company:
         fresh_tracker = load_tracker()
         ts = now_iso()
+        changed_any = False
         for a in fresh_tracker.get("applications", []):
             slug = str(a.get("slug") or "")
-            res = results_by_slug.get(slug)
-            if not res:
-                continue
-            li_url = str(res.get("linkedin_company_url") or "").strip()
-            dom = str(res.get("company_domain") or "").strip()
-            web = str(res.get("company_website") or "").strip()
+            cname = _clean_company_for_search(str(a.get("company") or "")).lower()
+            res = results_by_slug.get(slug) or {}
+            shared = shared_by_company.get(cname) or {}
+            li_url = str(res.get("linkedin_company_url") or shared.get("linkedin_company_url") or "").strip()
+            dom = str(res.get("company_domain") or shared.get("company_domain") or "").strip()
+            web = str(res.get("company_website") or shared.get("company_website") or "").strip()
             emails = res.get("public_outreach_emails") or []
-            if li_url:
+            updated = False
+            if li_url and (force or not a.get("linkedin_company_url")):
                 a["linkedin_company_url"] = li_url
                 found_linkedin += 1
-            if dom:
+                updated = True
+            if dom and (force or not a.get("company_domain")):
                 a["company_domain"] = dom
                 found_domain += 1
-            if web:
+                updated = True
+            if web and (force or not a.get("company_website")):
                 a["company_website"] = web
-            if emails:
+                updated = True
+            if emails and (force or not a.get("public_outreach_emails")):
                 a["public_outreach_emails"] = emails
-            a["outreach_resolved_at"] = ts
-        save_tracker(fresh_tracker)
+                updated = True
+            if res or updated:
+                a["outreach_resolved_at"] = ts
+                changed_any = True
+        if changed_any:
+            save_tracker(fresh_tracker)
         apps_after = fresh_tracker.get("applications") or []
     else:
         apps_after = apps

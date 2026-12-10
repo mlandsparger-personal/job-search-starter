@@ -1749,7 +1749,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/app/") and path.endswith("/outreach/resolve"):
                 slug = path.split("/api/app/", 1)[1].rsplit("/outreach/resolve", 1)[0].strip("/")
-                res = resolve_company_outreach_profile(slug, persist=True, use_network=True)
+                res = resolve_company_outreach_profile(
+                    slug,
+                    persist=True,
+                    use_network=True,
+                    force=bool(body.get("force", False)),
+                )
                 self._send_json(res, status=200 if res.get("ok") else 404)
                 return
 
