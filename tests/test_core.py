@@ -2624,6 +2624,224 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             )
         )
 
+    def test_create_application_emits_ordered_progress_callbacks(self) -> None:
+        import build_docs
+        import company_researcher
+        import job_manager
+        import resume_tailor
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            master_dir = root / "master"
+            tracks_dir = master_dir / "tracks"
+            apps_dir = root / "applications"
+            tracker_dir = root / "tracker"
+            tracks_dir.mkdir(parents=True, exist_ok=True)
+            apps_dir.mkdir(parents=True, exist_ok=True)
+            tracker_dir.mkdir(parents=True, exist_ok=True)
+
+            sample_master = (
+                "# Jordan Taylor\n"
+                "**Lead Quality Engineer**\n"
+                "Denver, CO · jordan.taylor@example.org · 555-234-5678\n\n"
+                "## Professional Summary\n"
+                "Quality and reliability leader focused on Playwright and CI/CD release gates.\n\n"
+                "## Professional Experience\n"
+                "### Staff Site Reliability Engineer | Apex Cloud\n"
+                "2022 - Present\n"
+                "- Built deployment quality gates across microservices.\n"
+            )
+            master_md_path = master_dir / "master-resume.md"
+            master_md_path.write_text(sample_master, encoding="utf-8")
+            (tracks_dir / "qa-lead.md").write_text(sample_master, encoding="utf-8")
+            cover_tpl = master_dir / "cover-letter-template.md"
+            cover_tpl.write_text("# Jordan Taylor\n{{DATE}}\n{{COMPANY}}\n{{ROLE}}\nDear {{COMPANY}},\n", encoding="utf-8")
+            profile_path = master_dir / "profile.json"
+            profile_path.write_text(
+                json.dumps({"candidate": {"name": "Jordan Taylor", "email": "jordan.taylor@example.org"}}),
+                encoding="utf-8",
+            )
+
+            events_seen: list[tuple[str, str, int, str]] = []
+
+            def _cb(step_key: str, label: str, pct: int, detail: str = "") -> None:
+                events_seen.append((step_key, label, pct, detail))
+
+            with (
+                mock.patch.object(job_manager, "ROOT_DIR", root),
+                mock.patch.object(job_manager, "MASTER_MD_PATH", master_md_path),
+                mock.patch.object(job_manager, "TRACKS_DIR", tracks_dir),
+                mock.patch.object(job_manager, "COVER_TEMPLATE_PATH", cover_tpl),
+                mock.patch.object(job_manager, "PROFILE_PATH", profile_path),
+                mock.patch.object(job_manager, "TRACKER_JSON_PATH", tracker_dir / "applications.json"),
+                mock.patch.object(job_manager, "TRACKER_CSV_PATH", tracker_dir / "tracker.csv"),
+                mock.patch.object(job_manager, "APPS_DIR", apps_dir),
+                mock.patch.object(resume_tailor, "MASTER_MD_PATH", master_md_path),
+                mock.patch.object(resume_tailor, "TRACKS_DIR", tracks_dir),
+                mock.patch.object(resume_tailor, "PROFILE_PATH", profile_path),
+                mock.patch.object(resume_tailor, "APPS_DIR", apps_dir),
+                mock.patch.object(company_researcher, "generate_company_research", return_value="# Acme Cloud Research\n"),
+                mock.patch.object(
+                    job_manager,
+                    "build_application_docs",
+                    return_value={
+                        "resume": {"pdf": "applications/acme-cloud-lead-quality-engineer/exports/resume.pdf", "docx": ""},
+                        "cover_letter": {"pdf": "", "docx": ""},
+                    },
+                ),
+                mock.patch.object(build_docs, "build_application_docs", return_value={}),
+            ):
+                rec = job_manager.create_or_update_application(
+                    company="Acme Cloud",
+                    role="Lead Quality Engineer",
+                    jd_text="Own Playwright E2E release gates, CI/CD pipelines, and observability feedback loops.",
+                    auto_tailor=False,
+                    progress_cb=_cb,
+                )
+
+            self.assertEqual(rec.get("slug"), "acme-cloud-lead-quality-engineer")
+            step_keys = [e[0] for e in events_seen]
+            for expected_key in (
+                "init",
+                "fetch_jd",
+                "select_track",
+                "company_research",
+                "tailor_resume",
+                "tailor_cover",
+                "ats_fit",
+                "build_exports",
+                "finalize",
+            ):
+                self.assertIn(expected_key, step_keys)
+            pcts = [e[2] for e in events_seen]
+            self.assertEqual(pcts, sorted(pcts))
+
+    def test_async_app_create_and_task_polling_endpoints(self) -> None:
+        import io
+        import time
+        import server as dash_server
+
+        class _NonClosingBytesIO(io.BytesIO):
+            def close(self) -> None:
+                self.flush()
+
+        class _FakeSocket:
+            def __init__(self, raw_request: bytes) -> None:
+                self._rfile = _NonClosingBytesIO(raw_request)
+                self._wfile = _NonClosingBytesIO()
+
+            def makefile(self, mode: str, *args, **kwargs):
+                return self._rfile if "r" in mode else self._wfile
+
+            def sendall(self, data: bytes) -> None:
+                self._wfile.write(data)
+
+        def _fake_create_app(**kwargs):
+            cb = kwargs.get("progress_cb")
+            if cb:
+                cb("init", "Initializing workspace", 10, "step 1")
+                cb("tailor_resume", "Creating custom resume", 55, "step 5")
+                cb("tailor_cover", "Creating custom cover letter", 75, "step 6")
+                cb("finalize", "Saving tracker", 97, "done")
+            return {
+                "slug": "acme-cloud-lead-quality-engineer",
+                "company": kwargs.get("company", ""),
+                "role": kwargs.get("role", ""),
+                "fit_score": 88,
+            }
+
+        def _invoke(path: str, method: str = "GET", payload: dict | None = None):
+            body_bytes = json.dumps(payload).encode("utf-8") if payload is not None else b""
+            hdr_lines = [
+                f"{method} {path} HTTP/1.1",
+                "Host: 127.0.0.1:8080",
+            ]
+            if payload is not None:
+                hdr_lines.append("Content-Type: application/json")
+                hdr_lines.append(f"Content-Length: {len(body_bytes)}")
+            raw_req = ("\r\n".join(hdr_lines) + "\r\n\r\n").encode("utf-8") + body_bytes
+            sock = _FakeSocket(raw_req)
+            dash_server.DashboardHandler(sock, ("127.0.0.1", 50000), mock.MagicMock())
+            raw_resp = sock._wfile.getvalue()
+            head, body = raw_resp.split(b"\r\n\r\n", 1)
+            status_code = int(head.split(b"\r\n", 1)[0].decode("utf-8").split()[1])
+            return status_code, json.loads(body.decode("utf-8"))
+
+        with mock.patch.object(dash_server, "create_or_update_application", side_effect=_fake_create_app):
+            # 1. Missing required company/role -> 400
+            st_bad, body_bad = _invoke("/api/app/create", "POST", {"company": "", "role": "QA", "async": True})
+            self.assertEqual(st_bad, 400)
+            self.assertFalse(body_bad["ok"])
+
+            # 2. Invalid/missing task polling -> 400 and 404
+            st_inv, _ = _invoke("/api/tasks/not-valid!")
+            self.assertEqual(st_inv, 400)
+            st_miss, _ = _invoke("/api/tasks/000000000000")
+            self.assertEqual(st_miss, 404)
+
+            # 3. Missing application folder on async tailor -> 404
+            st_tailor_miss, body_tailor_miss = _invoke(
+                "/api/app/nonexistent-acme-slug/tailor",
+                "POST",
+                {"fetch_url": False, "async": True},
+            )
+            self.assertEqual(st_tailor_miss, 404)
+            self.assertFalse(body_tailor_miss["ok"])
+
+            # 4. Async create -> 202 + poll until done
+            st_async, body_async = _invoke(
+                "/api/app/create",
+                "POST",
+                {"company": "Acme Cloud", "role": "Lead Quality Engineer", "async": True},
+            )
+            self.assertEqual(st_async, 202)
+            self.assertTrue(body_async["ok"])
+            self.assertTrue(body_async["async"])
+            task_id = body_async["task_id"]
+
+            snap = {}
+            for _ in range(40):
+                st_poll, snap = _invoke(f"/api/tasks/{task_id}")
+                self.assertEqual(st_poll, 200)
+                if snap.get("status") in ("done", "error"):
+                    break
+                time.sleep(0.05)
+
+            self.assertEqual(snap.get("status"), "done")
+            self.assertEqual(snap.get("percent"), 100)
+            self.assertTrue(all(s.get("status") == "done" for s in snap.get("steps", [])))
+            self.assertEqual(snap["result"]["slug"], "acme-cloud-lead-quality-engineer")
+            self.assertEqual(snap["result"]["fit_score"], 88)
+
+            # 5. Synchronous create remains 100% backward compatible
+            st_sync, body_sync = _invoke(
+                "/api/app/create",
+                "POST",
+                {"company": "Acme Cloud", "role": "Lead Quality Engineer"},
+            )
+            self.assertEqual(st_sync, 200)
+            self.assertTrue(body_sync["ok"])
+            self.assertEqual(body_sync["slug"], "acme-cloud-lead-quality-engineer")
+
+        # 6. Exception inside worker populates status == 'error'
+        with mock.patch.object(dash_server, "create_or_update_application", side_effect=RuntimeError("boom-test")):
+            st_err_start, body_err_start = _invoke(
+                "/api/app/create",
+                "POST",
+                {"company": "Acme Cloud", "role": "Lead Quality Engineer", "async": True},
+            )
+            self.assertEqual(st_err_start, 202)
+            err_tid = body_err_start["task_id"]
+            err_snap = {}
+            for _ in range(40):
+                st_poll, err_snap = _invoke(f"/api/tasks/{err_tid}")
+                self.assertEqual(st_poll, 200)
+                if err_snap.get("status") in ("done", "error"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(err_snap.get("status"), "error")
+            self.assertIn("boom-test", err_snap.get("error", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

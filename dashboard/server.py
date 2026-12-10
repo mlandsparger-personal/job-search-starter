@@ -29,6 +29,7 @@ import uuid
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Callable, Optional
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
@@ -232,6 +233,190 @@ _SECURITY_HEADERS = (
 
 class PayloadTooLargeError(ValueError):
     """Raised when an HTTP request Content-Length exceeds MAX_JSON_BODY_BYTES."""
+
+
+_APP_TASKS: dict[str, dict] = {}
+_APP_TASKS_LOCK = threading.Lock()
+_TASK_ID_RE = re.compile(r"^[a-f0-9]{12,32}$")
+
+_CREATE_PIPELINE_STEPS: list[tuple[str, str]] = [
+    ("init", "Initializing application workspace"),
+    ("fetch_jd", "Fetching job posting & salary details"),
+    ("select_track", "Selecting optimal resume track"),
+    ("company_research", "Researching company & role context"),
+    ("tailor_resume", "Creating custom resume"),
+    ("tailor_cover", "Creating custom cover letter"),
+    ("ats_fit", "Computing ATS keyword fit & Q&A prep"),
+    ("build_exports", "Exporting HTML, DOCX & PDF files"),
+    ("finalize", "Saving tracker & opening workspace"),
+]
+
+_TAILOR_PIPELINE_STEPS: list[tuple[str, str]] = [
+    ("fetch_jd", "Fetching job posting & salary details"),
+    ("select_track", "Selecting optimal resume track"),
+    ("tailor_resume", "Creating custom resume"),
+    ("tailor_cover", "Creating custom cover letter"),
+    ("ats_fit", "Computing ATS keyword fit score"),
+    ("build_exports", "Exporting HTML, DOCX & PDF files"),
+    ("finalize", "Updating pipeline tracker"),
+]
+
+
+def _prune_expired_tasks_locked(now_ts: float, max_age_sec: int = 1800, max_items: int = 100) -> None:
+    """Prune completed/errored tasks older than max_age_sec or over max_items (lock held)."""
+    expired = [
+        tid
+        for tid, item in _APP_TASKS.items()
+        if item.get("finished_at") and (now_ts - float(item["finished_at"])) > max_age_sec
+    ]
+    for tid in expired:
+        _APP_TASKS.pop(tid, None)
+    if len(_APP_TASKS) > max_items:
+        ordered = sorted(_APP_TASKS.items(), key=lambda kv: float(kv[1].get("started_at") or 0.0))
+        for tid, _ in ordered[: len(_APP_TASKS) - max_items]:
+            _APP_TASKS.pop(tid, None)
+
+
+def _create_async_task(
+    kind: str,
+    title: str,
+    subtitle: str,
+    step_defs: list[tuple[str, str]],
+) -> tuple[str, Callable[[str, str, int, str], None]]:
+    """Register an async UI task and return `(task_id, progress_cb)`."""
+    task_id = secrets.token_hex(12)
+    now_ts = time.time()
+    steps = [
+        {
+            "key": k,
+            "label": lbl,
+            "status": "active" if idx == 0 else "pending",
+            "detail": "",
+            "duration_s": None,
+        }
+        for idx, (k, lbl) in enumerate(step_defs)
+    ]
+    first_key = step_defs[0][0] if step_defs else ""
+    first_lbl = step_defs[0][1] if step_defs else title
+    with _APP_TASKS_LOCK:
+        _prune_expired_tasks_locked(now_ts)
+        _APP_TASKS[task_id] = {
+            "task_id": task_id,
+            "kind": kind,
+            "title": title,
+            "subtitle": subtitle,
+            "status": "running",
+            "percent": 4,
+            "current_step": first_key,
+            "current_label": first_lbl,
+            "detail": "Starting...",
+            "steps": steps,
+            "started_at": now_ts,
+            "step_started_at": now_ts,
+            "finished_at": None,
+            "result": None,
+            "error": "",
+        }
+
+    def _progress_cb(step_key: str, label: str, percent: int, detail: str = "") -> None:
+        now = time.time()
+        with _APP_TASKS_LOCK:
+            task = _APP_TASKS.get(task_id)
+            if not task or task.get("status") != "running":
+                return
+            steps_list = task.get("steps") or []
+            idx = next((i for i, s in enumerate(steps_list) if s.get("key") == step_key), -1)
+            prev_step = task.get("current_step") or ""
+            prev_step_ts = float(task.get("step_started_at") or now)
+            if idx >= 0:
+                for i, step in enumerate(steps_list):
+                    if i < idx:
+                        if step.get("status") == "active" and step.get("duration_s") is None:
+                            step["duration_s"] = round(max(0.0, now - prev_step_ts), 1)
+                        step["status"] = "done"
+                    elif i == idx:
+                        step["status"] = "active"
+                        if label:
+                            step["label"] = label
+                        if detail:
+                            step["detail"] = detail
+                    else:
+                        if step.get("status") != "done":
+                            step["status"] = "pending"
+                if step_key != prev_step:
+                    task["step_started_at"] = now
+            task["current_step"] = step_key
+            if label:
+                task["current_label"] = label
+            if detail:
+                task["detail"] = detail
+            clamped_pct = max(int(task.get("percent") or 0), min(99, int(percent)))
+            task["percent"] = clamped_pct
+
+    return task_id, _progress_cb
+
+
+def _finish_async_task(
+    task_id: str,
+    ok: bool,
+    result: Optional[dict] = None,
+    error: str = "",
+) -> None:
+    now = time.time()
+    with _APP_TASKS_LOCK:
+        task = _APP_TASKS.get(task_id)
+        if not task:
+            return
+        task["finished_at"] = now
+        prev_step_ts = float(task.get("step_started_at") or now)
+        steps_list = task.get("steps") or []
+        if ok:
+            task["status"] = "done"
+            task["percent"] = 100
+            task["current_label"] = "Workspace ready!"
+            task["detail"] = "All tailored documents and exports are complete."
+            task["result"] = result or {"ok": True}
+            task["error"] = ""
+            for step in steps_list:
+                if step.get("status") == "active" and step.get("duration_s") is None:
+                    step["duration_s"] = round(max(0.0, now - prev_step_ts), 1)
+                step["status"] = "done"
+        else:
+            task["status"] = "error"
+            task["error"] = error or "Operation failed"
+            task["detail"] = task["error"]
+            for step in steps_list:
+                if step.get("status") == "active":
+                    if step.get("duration_s") is None:
+                        step["duration_s"] = round(max(0.0, now - prev_step_ts), 1)
+                    step["status"] = "error"
+
+
+def _get_async_task_snapshot(task_id: str) -> Optional[dict]:
+    now = time.time()
+    with _APP_TASKS_LOCK:
+        task = _APP_TASKS.get(task_id)
+        if not task:
+            return None
+        end_ts = float(task.get("finished_at") or now)
+        started_ts = float(task.get("started_at") or now)
+        step_started_ts = float(task.get("step_started_at") or now)
+        return {
+            "task_id": task["task_id"],
+            "kind": task["kind"],
+            "title": task["title"],
+            "subtitle": task["subtitle"],
+            "status": task["status"],
+            "percent": task["percent"],
+            "current_step": task["current_step"],
+            "current_label": task["current_label"],
+            "detail": task["detail"],
+            "steps": [dict(s) for s in (task.get("steps") or [])],
+            "elapsed_s": round(max(0.0, end_ts - started_ts), 1),
+            "step_elapsed_s": round(max(0.0, end_ts - step_started_ts), 1),
+            "result": task.get("result"),
+            "error": task.get("error", ""),
+        }
 
 
 def _is_loopback_origin(origin: str) -> bool:
@@ -992,6 +1177,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": f"Failed to generate unemployment report: {exc}"}, status=500)
                 return
 
+        if path.startswith("/api/tasks/"):
+            task_id = path.split("/api/tasks/", 1)[1].strip("/")
+            if not _TASK_ID_RE.match(task_id):
+                self._send_json({"ok": False, "error": "Invalid task ID"}, status=400)
+                return
+            snap = _get_async_task_snapshot(task_id)
+            if not snap:
+                self._send_json({"ok": False, "error": "Task not found"}, status=404)
+                return
+            self._send_json({"ok": True, **snap})
+            return
+
         if path.startswith("/api/app/"):
             slug = path.split("/api/app/", 1)[1].strip("/")
             app_dir = APPS_DIR / slug
@@ -1427,18 +1624,60 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/app/create":
-                rec = create_or_update_application(
-                    company=body.get("company", "").strip(),
-                    role=body.get("role", "").strip(),
-                    job_url=(body.get("job_url") or body.get("url") or "").strip(),
-                    location=body.get("location", "Remote").strip(),
-                    salary_range=body.get("salary_range", "").strip(),
-                    jd_text=body.get("jd_text", ""),
-                    status=body.get("status", "Tailoring").strip(),
-                    applied_date=body.get("applied_date", "").strip(),
-                    resume_track=(body.get("resume_track") or body.get("track") or "").strip(),
-                    auto_tailor=bool(body.get("auto_tailor", True)),
-                )
+                company = (body.get("company") or "").strip()
+                role = (body.get("role") or "").strip()
+                if not company or not role:
+                    self._send_json({"ok": False, "error": "Company and Job Title are required."}, status=400)
+                    return
+                app_kwargs = {
+                    "company": company,
+                    "role": role,
+                    "job_url": (body.get("job_url") or body.get("url") or "").strip(),
+                    "location": (body.get("location") or "Remote").strip() or "Remote",
+                    "salary_range": (body.get("salary_range") or "").strip(),
+                    "jd_text": body.get("jd_text", ""),
+                    "status": (body.get("status") or "Tailoring").strip() or "Tailoring",
+                    "applied_date": (body.get("applied_date") or "").strip(),
+                    "resume_track": (body.get("resume_track") or body.get("track") or "").strip(),
+                    "auto_tailor": bool(body.get("auto_tailor", True)),
+                }
+                if bool(body.get("async", False)):
+                    task_id, progress_cb = _create_async_task(
+                        kind="app_create",
+                        title="Creating Application Workspace",
+                        subtitle=f"{company} — {role}",
+                        step_defs=_CREATE_PIPELINE_STEPS,
+                    )
+
+                    def _run_create_task() -> None:
+                        try:
+                            rec = create_or_update_application(**app_kwargs, progress_cb=progress_cb)
+                            if not rec:
+                                _finish_async_task(task_id, False, error="Failed to create application record.")
+                                return
+                            _finish_async_task(
+                                task_id,
+                                True,
+                                result={
+                                    "ok": True,
+                                    "application": rec,
+                                    "slug": rec.get("slug", ""),
+                                    "fit_score": rec.get("fit_score", 0),
+                                },
+                            )
+                        except Exception as exc:
+                            print(f"[{now_iso()}] [Async Create Warning] {exc}", flush=True)
+                            _finish_async_task(task_id, False, error=str(exc))
+
+                    threading.Thread(
+                        target=_run_create_task,
+                        name=f"AppCreateTask-{task_id[:8]}",
+                        daemon=True,
+                    ).start()
+                    self._send_json({"ok": True, "async": True, "task_id": task_id}, status=202)
+                    return
+
+                rec = create_or_update_application(**app_kwargs)
                 self._send_json({"ok": True, "application": rec, "slug": rec.get("slug", ""), "fit_score": rec.get("fit_score", 0)})
                 return
 
@@ -1446,6 +1685,44 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 slug = path.split("/api/app/", 1)[1].rsplit("/tailor", 1)[0].strip("/")
                 fetch_url = bool(body.get("fetch_url", True))
                 force_track = (body.get("track_id") or "").strip()
+                if bool(body.get("async", False)):
+                    if not (APPS_DIR / slug).exists():
+                        self._send_json({"ok": False, "error": f"Application folder not found: {slug}"}, status=404)
+                        return
+                    meta = load_application_record(slug) or {}
+                    subtitle = f"{meta.get('company', slug)} — {meta.get('role', '')}".strip(" —")
+                    task_id, progress_cb = _create_async_task(
+                        kind="app_tailor",
+                        title="Tailoring Resume & Cover Letter",
+                        subtitle=subtitle,
+                        step_defs=_TAILOR_PIPELINE_STEPS,
+                    )
+
+                    def _run_tailor_task() -> None:
+                        try:
+                            res = tailor_application_materials(
+                                slug,
+                                fetch_url=fetch_url,
+                                use_ai=True,
+                                force_track=force_track,
+                                progress_cb=progress_cb,
+                            )
+                            if res.get("ok"):
+                                _finish_async_task(task_id, True, result=res)
+                            else:
+                                _finish_async_task(task_id, False, error=res.get("error", "Tailoring failed."))
+                        except Exception as exc:
+                            print(f"[{now_iso()}] [Async Tailor Warning] {exc}", flush=True)
+                            _finish_async_task(task_id, False, error=str(exc))
+
+                    threading.Thread(
+                        target=_run_tailor_task,
+                        name=f"AppTailorTask-{task_id[:8]}",
+                        daemon=True,
+                    ).start()
+                    self._send_json({"ok": True, "async": True, "task_id": task_id}, status=202)
+                    return
+
                 res = tailor_application_materials(slug, fetch_url=fetch_url, use_ai=True, force_track=force_track)
                 self._send_json(res, status=200 if res.get("ok") else 404)
                 return

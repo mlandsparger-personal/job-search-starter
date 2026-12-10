@@ -1587,6 +1587,189 @@
     .app-card:hover {
       transform: translateX(2px);
     }
+
+    /* Inline Button Spinner & Build Progress Modal */
+    @keyframes spinInline {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes progressShimmer {
+      0%   { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .btn-spinner {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-top-color: transparent;
+      display: inline-block;
+      flex-shrink: 0;
+      animation: spinInline 0.72s linear infinite;
+    }
+    .task-progress-summary {
+      background: var(--surface-sub);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .task-progress-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+    }
+    .task-progress-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      min-width: 0;
+    }
+    .task-progress-pct {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--link);
+      flex-shrink: 0;
+    }
+    .task-progress-track {
+      width: 100%;
+      height: 9px;
+      border-radius: 999px;
+      background: var(--panel-alt);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .task-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent-solid), var(--accent), #2dd4bf, var(--accent-solid));
+      background-size: 200% 100%;
+      animation: progressShimmer 2.2s linear infinite;
+      transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .task-progress-fill.done {
+      background: var(--success);
+      animation: none;
+    }
+    .task-progress-fill.error {
+      background: var(--danger);
+      animation: none;
+    }
+    .task-progress-detail {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+    .task-step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .task-step-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-sub);
+      transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+    }
+    .task-step-item.active {
+      border-color: rgba(20, 184, 166, 0.45);
+      background: var(--accent-soft);
+    }
+    .task-step-item.done {
+      border-color: rgba(16, 185, 129, 0.28);
+    }
+    .task-step-item.pending {
+      opacity: 0.56;
+    }
+    .task-step-item.error {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: rgba(239, 68, 68, 0.10);
+    }
+    .task-step-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      min-width: 0;
+    }
+    .task-step-icon {
+      width: 16px;
+      height: 16px;
+      margin-top: 1px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .task-step-icon.done { color: var(--success); }
+    .task-step-icon.active { color: var(--link); }
+    .task-step-icon.error { color: var(--danger); }
+    .task-step-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      border: 1.5px solid var(--muted);
+      display: inline-block;
+    }
+    .task-step-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .task-step-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text);
+      line-height: 1.3;
+    }
+    .task-step-item.active .task-step-name {
+      font-weight: 600;
+    }
+    .task-step-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.35;
+    }
+    .task-step-meta {
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .task-step-item.active .task-step-meta {
+      color: var(--link);
+      font-weight: 600;
+    }
+    .task-step-item.done .task-step-meta {
+      color: var(--success);
+    }
+    .task-step-item.error .task-step-meta {
+      color: var(--danger);
+      font-weight: 600;
+    }
+    .task-progress-error-box {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    body.light .task-progress-error-box {
+      background: #fef2f2;
+      border-color: #fecaca;
+      color: #b91c1c;
+    }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
@@ -2011,7 +2194,7 @@
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
           <button class="secondary" onclick="showView('pipeline')">Cancel</button>
-          <button onclick="createNewApp()">
+          <button id="btnCreateAppWorkspace" onclick="createNewApp()">
             <svg class="ui-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             <span>Create Application Workspace</span>
           </button>
@@ -3651,6 +3834,41 @@
           <button type="button" class="secondary" onclick="startGuidedSetupFromModal(2)">Skip to Resume Upload</button>
           <button type="button" onclick="startGuidedSetupFromModal(1)">Start 5-Step Guided Setup &rarr;</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: LIVE APPLICATION BUILD & TAILORING PROGRESS MODAL -->
+  <div id="appBuildProgressModal" class="modal-backdrop" style="display:none;z-index:120;" role="dialog" aria-modal="true" aria-labelledby="appProgressTitle">
+    <div class="modal-card" style="max-width:560px;">
+      <div class="modal-header">
+        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="appProgressBadge" class="badge blue">Running</span>
+            <h2 id="appProgressTitle" style="margin:0;">Creating Application Workspace</h2>
+          </div>
+          <div id="appProgressSubtitle" style="font-size:12px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+        </div>
+        <span id="appProgressElapsed" class="badge tnum" style="background:var(--surface-sub);border:1px solid var(--border);color:var(--text-secondary);">0.0s</span>
+      </div>
+
+      <div class="task-progress-summary">
+        <div class="task-progress-top">
+          <div id="appProgressCurrentLabel" class="task-progress-label">Initializing workspace...</div>
+          <div id="appProgressPercent" class="task-progress-pct tnum">4%</div>
+        </div>
+        <div class="task-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="4" id="appProgressTrackBar">
+          <div id="appProgressBarFill" class="task-progress-fill" style="width:4%;"></div>
+        </div>
+        <div id="appProgressDetail" class="task-progress-detail">Preparing custom resume &amp; cover letter pipeline...</div>
+      </div>
+
+      <div id="appProgressSteps" class="task-step-list"></div>
+
+      <div id="appProgressErrorBox" class="task-progress-error-box"></div>
+
+      <div id="appProgressFooter" style="display:none;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:12px;">
+        <button type="button" id="btnCloseAppProgressModal" class="secondary" onclick="closeAppProgressModal()">Close</button>
       </div>
     </div>
   </div>
@@ -5617,7 +5835,7 @@
                 }
                 ${alreadyTracked
                   ? `<span class="badge good" style="padding:5px 10px;">${uiIcon("check", true)} In Pipeline</span>`
-                  : `<button class="secondary" data-job-id="${escapeAttr(j.id)}" onclick="importDiscoveredJob(this.dataset.jobId)">${uiIcon("plus")} <span>Track &amp; Tailor</span></button>`
+                  : `<button class="secondary" data-job-id="${escapeAttr(j.id)}" onclick="importDiscoveredJob(this.dataset.jobId, this)">${uiIcon("plus")} <span>Track &amp; Tailor</span></button>`
                 }
               </div>
             </div>
@@ -6740,30 +6958,354 @@
       await saveScoutProfile(`Removed ${removed?.company || "board"} from Watchlist.`);
     }
 
-    async function importDiscoveredJob(jobId) {
+    const CREATE_APP_STEPS = [
+      { key: "init", label: "Initializing application workspace", status: "active", detail: "" },
+      { key: "fetch_jd", label: "Fetching job posting & salary details", status: "pending", detail: "" },
+      { key: "select_track", label: "Selecting optimal resume track", status: "pending", detail: "" },
+      { key: "company_research", label: "Researching company & role context", status: "pending", detail: "" },
+      { key: "tailor_resume", label: "Creating custom resume", status: "pending", detail: "" },
+      { key: "tailor_cover", label: "Creating custom cover letter", status: "pending", detail: "" },
+      { key: "ats_fit", label: "Computing ATS keyword fit & Q&A prep", status: "pending", detail: "" },
+      { key: "build_exports", label: "Exporting HTML, DOCX & PDF files", status: "pending", detail: "" },
+      { key: "finalize", label: "Saving tracker & opening workspace", status: "pending", detail: "" }
+    ];
+
+    const TAILOR_APP_STEPS = [
+      { key: "fetch_jd", label: "Fetching job posting & salary details", status: "active", detail: "" },
+      { key: "select_track", label: "Selecting optimal resume track", status: "pending", detail: "" },
+      { key: "tailor_resume", label: "Creating custom resume", status: "pending", detail: "" },
+      { key: "tailor_cover", label: "Creating custom cover letter", status: "pending", detail: "" },
+      { key: "ats_fit", label: "Computing ATS keyword fit score", status: "pending", detail: "" },
+      { key: "build_exports", label: "Exporting HTML, DOCX & PDF files", status: "pending", detail: "" },
+      { key: "finalize", label: "Updating pipeline tracker", status: "pending", detail: "" }
+    ];
+
+    let APP_TASK_IN_FLIGHT = false;
+
+    function openAppProgressModal({ title, subtitle, initialSteps }) {
+      const modal = document.getElementById("appBuildProgressModal");
+      if (!modal) return;
+      document.getElementById("appProgressTitle").textContent = title || "Working...";
+      document.getElementById("appProgressSubtitle").textContent = subtitle || "";
+      document.getElementById("appProgressElapsed").textContent = "0.0s";
+      document.getElementById("appProgressErrorBox").style.display = "none";
+      document.getElementById("appProgressErrorBox").textContent = "";
+      document.getElementById("appProgressFooter").style.display = "none";
+      renderAppProgressModal({
+        status: "running",
+        percent: 4,
+        current_label: (initialSteps && initialSteps[0] && initialSteps[0].label) || "Starting...",
+        detail: "Accepting request and initializing workspace pipeline...",
+        steps: (initialSteps || CREATE_APP_STEPS).map((s, idx) => ({
+          ...s,
+          status: idx === 0 ? "active" : "pending",
+          duration_s: null
+        })),
+        elapsed_s: 0
+      }, 4);
+      modal.style.display = "flex";
+    }
+
+    function closeAppProgressModal() {
+      const modal = document.getElementById("appBuildProgressModal");
+      if (modal) modal.style.display = "none";
+    }
+
+    function renderAppProgressModal(snap, visualPercent) {
+      const status = String(snap?.status || "running");
+      const pct = Math.max(0, Math.min(100, Math.round(visualPercent ?? snap?.percent ?? 0)));
+      const badge = document.getElementById("appProgressBadge");
+      const pctEl = document.getElementById("appProgressPercent");
+      const barFill = document.getElementById("appProgressBarFill");
+      const trackBar = document.getElementById("appProgressTrackBar");
+      const lblEl = document.getElementById("appProgressCurrentLabel");
+      const detEl = document.getElementById("appProgressDetail");
+      const stepsEl = document.getElementById("appProgressSteps");
+      const errBox = document.getElementById("appProgressErrorBox");
+      const footer = document.getElementById("appProgressFooter");
+
+      if (badge) {
+        if (status === "done") {
+          badge.className = "badge good";
+          badge.textContent = "Complete";
+        } else if (status === "error") {
+          badge.className = "badge danger";
+          badge.textContent = "Failed";
+        } else {
+          badge.className = "badge blue";
+          badge.textContent = "In Progress";
+        }
+      }
+      if (pctEl) {
+        pctEl.textContent = `${pct}%`;
+        pctEl.style.color = status === "done" ? "var(--success)" : (status === "error" ? "var(--danger)" : "var(--link)");
+      }
+      if (barFill) {
+        barFill.style.width = `${pct}%`;
+        barFill.classList.toggle("done", status === "done");
+        barFill.classList.toggle("error", status === "error");
+      }
+      if (trackBar) {
+        trackBar.setAttribute("aria-valuenow", String(pct));
+      }
+      if (lblEl) lblEl.textContent = stripEmojis(snap?.current_label || "Working...");
+      if (detEl) detEl.textContent = stripEmojis(snap?.detail || "");
+
+      if (stepsEl && Array.isArray(snap?.steps)) {
+        stepsEl.innerHTML = snap.steps.map(st => {
+          const stState = st.status || "pending";
+          let iconHtml = '<span class="task-step-dot"></span>';
+          let metaText = "Waiting";
+          if (stState === "done") {
+            iconHtml = uiIcon("check", true);
+            metaText = typeof st.duration_s === "number" ? `${st.duration_s.toFixed(1)}s` : "Done";
+          } else if (stState === "active") {
+            iconHtml = '<span class="btn-spinner" aria-hidden="true"></span>';
+            metaText = "Running...";
+          } else if (stState === "error") {
+            iconHtml = uiIcon("x", true);
+            metaText = "Failed";
+          }
+          const subLine = (stState === "active" || stState === "error") && st.detail
+            ? `<div class="task-step-sub">${escapeHtml(stripEmojis(st.detail))}</div>`
+            : "";
+          return `
+            <div class="task-step-item ${escapeAttr(stState)}">
+              <div class="task-step-left">
+                <span class="task-step-icon ${escapeAttr(stState)}">${iconHtml}</span>
+                <div class="task-step-text">
+                  <div class="task-step-name">${escapeHtml(stripEmojis(st.label || st.key))}</div>
+                  ${subLine}
+                </div>
+              </div>
+              <span class="task-step-meta tnum">${escapeHtml(metaText)}</span>
+            </div>
+          `;
+        }).join("");
+      }
+
+      if (status === "error") {
+        if (errBox) {
+          errBox.textContent = stripEmojis(snap?.error || "Operation failed.");
+          errBox.style.display = "block";
+        }
+        if (footer) footer.style.display = "flex";
+      } else {
+        if (errBox) errBox.style.display = "none";
+        if (footer) footer.style.display = "none";
+      }
+    }
+
+    async function runAsyncAppTask({ url, payload, title, subtitle, buttonEls, busyLabel, initialSteps }) {
+      if (APP_TASK_IN_FLIGHT) {
+        return { ok: false, error: "Another application build is already in progress." };
+      }
+      APP_TASK_IN_FLIGHT = true;
+      const buttons = (buttonEls || []).filter(Boolean);
+      const savedButtons = buttons.map((b, idx) => ({
+        el: b,
+        html: b.innerHTML,
+        disabled: b.disabled,
+        isPrimary: idx === 0
+      }));
+      savedButtons.forEach(item => {
+        item.el.disabled = true;
+        if (item.isPrimary && busyLabel) {
+          item.el.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> <span>${escapeHtml(busyLabel)}</span>`;
+        }
+      });
+
+      const startedMs = Date.now();
+      let latestSnap = {
+        status: "running",
+        percent: 4,
+        current_label: (initialSteps && initialSteps[0] && initialSteps[0].label) || "Starting...",
+        detail: "Submitting job details...",
+        steps: (initialSteps || CREATE_APP_STEPS).map((s, idx) => ({
+          ...s,
+          status: idx === 0 ? "active" : "pending",
+          duration_s: null
+        }))
+      };
+      let visualPct = 4;
+
+      openAppProgressModal({ title, subtitle, initialSteps });
+
+      const tickerId = setInterval(() => {
+        const elapsedEl = document.getElementById("appProgressElapsed");
+        if (elapsedEl) {
+          elapsedEl.textContent = `${((Date.now() - startedMs) / 1000).toFixed(1)}s`;
+        }
+        if (latestSnap.status === "running") {
+          const basePct = Number(latestSnap.percent || 4);
+          const cap = basePct >= 48 && basePct < 72 ? 70 : Math.min(95, basePct + 7);
+          if (visualPct < basePct) {
+            visualPct = basePct;
+          } else if (visualPct < cap) {
+            visualPct = Math.min(cap, visualPct + 0.35);
+          }
+          const pctEl = document.getElementById("appProgressPercent");
+          const barFill = document.getElementById("appProgressBarFill");
+          const trackBar = document.getElementById("appProgressTrackBar");
+          const rounded = Math.round(visualPct);
+          if (pctEl) pctEl.textContent = `${rounded}%`;
+          if (barFill) barFill.style.width = `${rounded}%`;
+          if (trackBar) trackBar.setAttribute("aria-valuenow", String(rounded));
+        }
+      }, 250);
+
+      try {
+        const startRes = await apiFetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...(payload || {}), async: true })
+        });
+        let startData = {};
+        try {
+          startData = await startRes.json();
+        } catch (_) {
+          startData = {};
+        }
+        if (!startRes.ok && !startData.task_id) {
+          const msg = startData.error || `Request failed (HTTP ${startRes.status})`;
+          latestSnap = { ...latestSnap, status: "error", current_label: "Could not start workflow", error: msg, detail: msg };
+          renderAppProgressModal(latestSnap, visualPct);
+          notify(msg);
+          return { ok: false, error: msg };
+        }
+
+        // Backward-compatible synchronous fallback if server returns result directly without task_id
+        if (!startData.task_id) {
+          if (startData.ok) {
+            latestSnap = {
+              ...latestSnap,
+              status: "done",
+              percent: 100,
+              current_label: "Workspace ready!",
+              detail: "Completed!",
+              steps: (latestSnap.steps || []).map(s => ({ ...s, status: "done" }))
+            };
+            visualPct = 100;
+            renderAppProgressModal(latestSnap, 100);
+            await new Promise(r => setTimeout(r, 250));
+            closeAppProgressModal();
+            return startData;
+          }
+          const msg = startData.error || "Operation failed.";
+          latestSnap = { ...latestSnap, status: "error", current_label: "Operation failed", error: msg, detail: msg };
+          renderAppProgressModal(latestSnap, visualPct);
+          return startData;
+        }
+
+        const taskId = startData.task_id;
+        let transientErrors = 0;
+        while (true) {
+          await new Promise(r => setTimeout(r, 420));
+          let snapRes;
+          try {
+            snapRes = await apiFetch(`/api/tasks/${encodeURIComponent(taskId)}`);
+          } catch (netErr) {
+            transientErrors += 1;
+            if (transientErrors >= 4) {
+              const msg = `Lost connection while checking task progress: ${netErr.message}`;
+              latestSnap = { ...latestSnap, status: "error", current_label: "Connection lost", error: msg, detail: msg };
+              renderAppProgressModal(latestSnap, visualPct);
+              return { ok: false, error: msg };
+            }
+            continue;
+          }
+          let snap = {};
+          try {
+            snap = await snapRes.json();
+          } catch (_) {
+            snap = {};
+          }
+          if (!snapRes.ok) {
+            transientErrors += 1;
+            if (snapRes.status === 400 || snapRes.status === 404 || transientErrors >= 4) {
+              const msg = snap.error || `Task polling failed (HTTP ${snapRes.status})`;
+              latestSnap = { ...latestSnap, status: "error", current_label: "Failed", error: msg, detail: msg };
+              renderAppProgressModal(latestSnap, visualPct);
+              return { ok: false, error: msg };
+            }
+            continue;
+          }
+          transientErrors = 0;
+          latestSnap = snap;
+          visualPct = Math.max(visualPct, Number(snap.percent || 0));
+
+          if (snap.status === "done") {
+            visualPct = 100;
+            const resPayload = snap.result || { ok: true };
+            const fit = resPayload.fit_score ?? resPayload.application?.fit_score;
+            renderAppProgressModal({
+              ...snap,
+              detail: typeof fit === "number"
+                ? `Completed with ${fit}% ATS keyword fit score!`
+                : (snap.detail || "Workspace and exports ready!")
+            }, 100);
+            const elapsedEl = document.getElementById("appProgressElapsed");
+            if (elapsedEl && typeof snap.elapsed_s === "number") {
+              elapsedEl.textContent = `${snap.elapsed_s.toFixed(1)}s`;
+            }
+            await new Promise(r => setTimeout(r, 360));
+            closeAppProgressModal();
+            return resPayload;
+          }
+
+          if (snap.status === "error") {
+            renderAppProgressModal(snap, visualPct);
+            notify(snap.error || "Application build failed.");
+            return { ok: false, error: snap.error || "Operation failed." };
+          }
+
+          renderAppProgressModal(snap, visualPct);
+        }
+      } catch (err) {
+        const msg = err?.message || String(err);
+        latestSnap = { ...latestSnap, status: "error", current_label: "Unexpected error", error: msg, detail: msg };
+        renderAppProgressModal(latestSnap, visualPct);
+        return { ok: false, error: msg };
+      } finally {
+        clearInterval(tickerId);
+        APP_TASK_IN_FLIGHT = false;
+        savedButtons.forEach(item => {
+          if (item.el && item.el.isConnected) {
+            item.el.disabled = item.disabled;
+            item.el.innerHTML = item.html;
+          }
+        });
+      }
+    }
+
+    async function importDiscoveredJob(jobId, btnEl = null) {
       const dj = STATE.discovered_jobs || {};
       const job = (dj.jobs || []).find(j => j.id === jobId);
       if (!job) return;
-      notify(`Importing ${job.company} (${job.role}) and generating tailored V3 Resume & Cover Letter...`);
-      const res = await apiFetch("/api/app/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const targetBtn = btnEl || Array.from(document.querySelectorAll("button[data-job-id]")).find(b => b.dataset.jobId === jobId) || null;
+      notify(`Starting workspace & tailored V3 resume for ${job.company}...`);
+      const data = await runAsyncAppTask({
+        url: "/api/app/create",
+        payload: {
           company: job.company,
           role: job.role,
           url: job.url || job.job_url || "",
           location: job.location || "Remote",
           track: job.recommended_track || "",
           jd_text: job.jd_text || job.jd_snippet || ""
-        })
+        },
+        title: "Tracking & Tailoring Job",
+        subtitle: `${job.company} — ${job.role}`,
+        buttonEls: targetBtn ? [targetBtn] : [],
+        busyLabel: "Tailoring...",
+        initialSteps: CREATE_APP_STEPS
       });
-      const data = await res.json();
-      if (data.ok) {
+      if (data && data.ok) {
+        const slug = data.slug || data.application?.slug;
+        const fit = data.fit_score ?? data.application?.fit_score ?? "";
         await loadState();
-        await openApp(data.slug);
-        notify(`Created & tailored ${job.company} (${data.fit_score}% Fit)!`);
-      } else {
-        alert(data.error || "Could not import job");
+        if (slug) await openApp(slug);
+        notify(`Created & tailored ${job.company}${fit !== "" ? ` (${fit}% Fit)` : ""}!`);
       }
     }
 
@@ -7212,9 +7754,9 @@
 
     async function tailorCurrentAppWithAI() {
       if (!CURRENT_SLUG) return;
+      if (APP_TASK_IN_FLIGHT) return;
       const btns = Array.from(document.querySelectorAll(".btn-tailor-ai"));
       btns.forEach(b => { b.disabled = true; });
-      notify("Reading job description + posting URL and tailoring resume & cover letter...");
       try {
         // Save any unsaved JD edits first so tailor picks up latest text
         const jdVal = (document.getElementById("appJdEditor").value || "").trim();
@@ -7227,23 +7769,29 @@
             job_url: urlVal
           })
         });
-        const res = await apiFetch(`/api/app/${CURRENT_SLUG}/tailor`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fetch_url: true })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          await loadState();
-          await openApp(CURRENT_SLUG);
-          notify(data.used_ai ? "AI tailored resume, cover letter, and PDF/DOCX exports!" : "Tailored resume, cover letter, and exports to job track!");
-        } else {
-          alert(data.error || "Tailoring failed.");
-        }
       } catch (e) {
+        btns.forEach(b => { b.disabled = false; });
         alert("Tailoring error: " + e.message);
+        return;
       } finally {
         btns.forEach(b => { b.disabled = false; });
+      }
+
+      const meta = CURRENT_APP_DATA?.meta || {};
+      const subtitle = [meta.company, meta.role].filter(Boolean).join(" — ") || CURRENT_SLUG;
+      const data = await runAsyncAppTask({
+        url: `/api/app/${encodeURIComponent(CURRENT_SLUG)}/tailor`,
+        payload: { fetch_url: true },
+        title: "Tailoring Resume & Cover Letter",
+        subtitle,
+        buttonEls: btns,
+        busyLabel: "Tailoring...",
+        initialSteps: TAILOR_APP_STEPS
+      });
+      if (data && data.ok) {
+        await loadState();
+        await openApp(CURRENT_SLUG);
+        notify(data.used_ai ? "AI tailored resume, cover letter, and PDF/DOCX exports!" : "Tailored resume, cover letter, and exports to job track!");
       }
     }
 
@@ -7259,25 +7807,28 @@
         jd_text: document.getElementById("newJd").value,
         auto_tailor: true
       };
-      if (!payload.company || !payload.role) {
+      if (!payload.company.trim() || !payload.role.trim()) {
         alert("Please enter both Company and Job Title.");
         return;
       }
-      notify("Analyzing JD, selecting best track, and customizing resume & cover letter...");
-      const res = await apiFetch("/api/app/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+      const createBtn = document.getElementById("btnCreateAppWorkspace");
+      notify(`Starting workspace & tailored resume for ${payload.company.trim()}...`);
+      const data = await runAsyncAppTask({
+        url: "/api/app/create",
+        payload,
+        title: "Creating Application Workspace",
+        subtitle: `${payload.company.trim()} — ${payload.role.trim()}`,
+        buttonEls: createBtn ? [createBtn] : [],
+        busyLabel: "Creating Workspace...",
+        initialSteps: CREATE_APP_STEPS
       });
-      const data = await res.json();
-      if (data.ok) {
+      if (data && data.ok) {
         FETCHED_NEW_SALARY = "";
+        const slug = data.application?.slug || data.slug;
         await loadState();
-        await openApp(data.application.slug);
+        if (slug) await openApp(slug);
         showAppSubtab("timeline");
         notify("Created tailored application workspace & timeline!");
-      } else {
-        alert(data.error);
       }
     }
 

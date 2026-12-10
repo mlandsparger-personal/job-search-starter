@@ -16,7 +16,7 @@ import json
 import re
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set
 
 from build_docs import build_application_docs
 
@@ -500,8 +500,10 @@ def create_or_update_application(
     applied_date: str = "",
     resume_track: str = "",
     auto_tailor: bool = True,
+    progress_cb: Optional[Callable[[str, str, int, str], None]] = None,
 ) -> dict:
     from resume_tailor import (
+        _emit_progress,
         extract_salary_from_text,
         fetch_job_posting_from_url,
         merge_job_descriptions,
@@ -509,6 +511,7 @@ def create_or_update_application(
     )
 
     slug = slugify(f"{company}-{role}")
+    _emit_progress(progress_cb, "init", "Initializing application workspace", 8, f"Creating applications/{slug}/...")
     app_dir = APPS_DIR / slug
     is_new = not app_dir.exists()
     app_dir.mkdir(parents=True, exist_ok=True)
@@ -518,6 +521,7 @@ def create_or_update_application(
 
     clean_pasted = (jd_text or "").strip()
     if job_url and (not clean_pasted or len(clean_pasted) < 300):
+        _emit_progress(progress_cb, "fetch_jd", "Fetching job posting & salary details", 16, "Retrieving posting details from job URL...")
         fetched = fetch_job_posting_from_url(job_url)
         if fetched.get("ok") and fetched.get("jd_text"):
             clean_pasted = merge_job_descriptions(clean_pasted, fetched["jd_text"])
@@ -525,6 +529,8 @@ def create_or_update_application(
                 salary_range = fetched["salary_range"]
             if (not location or location == "Remote") and fetched.get("location"):
                 location = fetched["location"]
+    else:
+        _emit_progress(progress_cb, "fetch_jd", "Capturing job description & compensation", 16, "Processing job description & compensation range...")
 
     if not salary_range and clean_pasted:
         salary_range = extract_salary_from_text(clean_pasted)
@@ -554,8 +560,17 @@ def create_or_update_application(
         elif MASTER_MD_PATH.exists():
             track_md = MASTER_MD_PATH.read_text(encoding="utf-8")
 
+    _emit_progress(
+        progress_cb,
+        "select_track",
+        "Selecting optimal resume track",
+        26,
+        f"Selected track: {TRACK_LABELS.get(selected_track, selected_track)}",
+    )
+
     research_path = app_dir / "company-research.md"
     if not research_path.exists():
+        _emit_progress(progress_cb, "company_research", "Researching company & role context", 36, f"Gathering public profile & product context for {company}...")
         from company_researcher import generate_company_research
         research_md = generate_company_research(
             company=company,
@@ -567,6 +582,7 @@ def create_or_update_application(
         )
         research_path.write_text(research_md, encoding="utf-8")
     else:
+        _emit_progress(progress_cb, "company_research", "Researching company & role context", 36, "Loaded existing company research.")
         research_md = research_path.read_text(encoding="utf-8")
 
     resume_path = app_dir / "resume.md"
@@ -575,6 +591,7 @@ def create_or_update_application(
 
     if (not resume_path.exists() or not cover_path.exists()):
         if auto_tailor and has_real_jd:
+            _emit_progress(progress_cb, "tailor_resume", "Creating custom resume & cover letter", 46, "Preparing AI tailoring context from master resume...")
             master_md = MASTER_MD_PATH.read_text(encoding="utf-8") if MASTER_MD_PATH.exists() else ""
             tailored = tailor_resume_and_cover_letter(
                 company=company,
@@ -585,15 +602,19 @@ def create_or_update_application(
                 company_research_md=research_md,
                 master_resume_md=master_md,
                 use_ai=True,
+                progress_cb=progress_cb,
             )
             if not resume_path.exists():
                 resume_path.write_text(tailored["resume_md"], encoding="utf-8")
             if not cover_path.exists():
                 cover_path.write_text(tailored["cover_letter_md"], encoding="utf-8")
+            _emit_progress(progress_cb, "tailor_cover", "Saved custom resume & cover letter", 78, "Custom resume and cover letter written to workspace.")
         else:
             if not resume_path.exists():
+                _emit_progress(progress_cb, "tailor_resume", "Creating custom resume", 58, f"Initializing resume from {TRACK_LABELS.get(selected_track, selected_track)}...")
                 resume_path.write_text(track_md, encoding="utf-8")
             if not cover_path.exists():
+                _emit_progress(progress_cb, "tailor_cover", "Creating custom cover letter", 74, f"Preparing cover letter template for {company}...")
                 today_str = datetime.date.today().strftime("%B %d, %Y")
                 rendered_cover = (
                     cover_template.replace("{{DATE}}", today_str)
@@ -601,7 +622,10 @@ def create_or_update_application(
                     .replace("{{ROLE}}", role)
                 )
                 cover_path.write_text(rendered_cover, encoding="utf-8")
+    else:
+        _emit_progress(progress_cb, "tailor_cover", "Using existing tailored documents", 78, "Existing resume and cover letter preserved.")
 
+    _emit_progress(progress_cb, "ats_fit", "Computing ATS keyword fit & Q&A prep", 84, "Analyzing keyword match and drafting Q&A responses...")
     current_resume = resume_path.read_text(encoding="utf-8")
     fit = analyze_fit(current_jd, current_resume)
 
@@ -631,8 +655,10 @@ def create_or_update_application(
             encoding="utf-8",
         )
 
+    _emit_progress(progress_cb, "build_exports", "Exporting HTML, DOCX & PDF files", 91, "Compiling formatted resume and cover letter downloads...")
     exports = build_application_docs(slug)
 
+    _emit_progress(progress_cb, "finalize", "Saving tracker & opening workspace", 97, f"Recording {fit['fit_score']}% ATS fit score in pipeline tracker...")
     tracker = load_tracker()
     apps = tracker.setdefault("applications", [])
     existing = next((a for a in apps if a.get("slug") == slug), None)

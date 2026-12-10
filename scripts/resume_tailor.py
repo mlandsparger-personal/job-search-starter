@@ -1284,6 +1284,21 @@ def _deterministic_tailor(
     return tailored_resume, tailored_cover
 
 
+def _emit_progress(
+    progress_cb: Optional[Callable[[str, str, int, str], None]],
+    step_key: str,
+    label: str,
+    percent: int,
+    detail: str = "",
+) -> None:
+    if not progress_cb:
+        return
+    try:
+        progress_cb(step_key, label, percent, detail)
+    except Exception:
+        pass
+
+
 def tailor_resume_and_cover_letter(
     company: str,
     role: str,
@@ -1293,6 +1308,7 @@ def tailor_resume_and_cover_letter(
     company_research_md: str = "",
     master_resume_md: str = "",
     use_ai: bool = True,
+    progress_cb: Optional[Callable[[str, str, int, str], None]] = None,
 ) -> dict:
     """
     Generate customized `resume.md` and `cover-letter.md` tailored to the exact job posting.
@@ -1382,8 +1398,22 @@ Return ONLY the two documents delimited exactly by these two markers and nothing
 ===COVER_LETTER_MD===
 (full tailored cover letter markdown)"""
 
+        _emit_progress(
+            progress_cb,
+            "tailor_resume",
+            "Creating custom resume & cover letter (AI)",
+            50,
+            f"Aligning verified master resume achievements to {role} at {company}...",
+        )
         raw_out = _run_local_ai_cli(prompt, timeout_sec=210)
         if raw_out and "===RESUME_MD===" in raw_out and "===COVER_LETTER_MD===" in raw_out:
+            _emit_progress(
+                progress_cb,
+                "tailor_cover",
+                "Validating custom resume & cover letter",
+                72,
+                "Verifying employers and facts against canonical master resume...",
+            )
             try:
                 res_part = raw_out.split("===RESUME_MD===", 1)[1].split("===COVER_LETTER_MD===", 1)[0].strip()
                 cov_part = raw_out.split("===COVER_LETTER_MD===", 1)[1].strip()
@@ -1393,6 +1423,13 @@ Return ONLY the two documents delimited exactly by these two markers and nothing
                 res_part = _strip_emojis(res_part)
                 cov_part = _strip_emojis(cov_part)
                 if _validate_tailored_resume(res_part, master_md, company) and len(cov_part) >= 500:
+                    _emit_progress(
+                        progress_cb,
+                        "tailor_cover",
+                        "Custom resume & cover letter ready",
+                        76,
+                        "AI-tailored strictly from canonical master resume.",
+                    )
                     return {
                         "resume_md": res_part + "\n",
                         "cover_letter_md": cov_part + "\n",
@@ -1401,6 +1438,28 @@ Return ONLY the two documents delimited exactly by these two markers and nothing
                     }
             except Exception:
                 pass
+        _emit_progress(
+            progress_cb,
+            "tailor_cover",
+            "Creating custom cover letter & resume",
+            72,
+            "Applying domain-aligned deterministic tailoring...",
+        )
+    else:
+        _emit_progress(
+            progress_cb,
+            "tailor_resume",
+            "Creating tailored resume",
+            56,
+            "Aligning summary and core competencies to selected track...",
+        )
+        _emit_progress(
+            progress_cb,
+            "tailor_cover",
+            "Creating tailored cover letter",
+            72,
+            f"Customizing cover letter for {company} — {role}...",
+        )
 
     det_res, det_cov = _deterministic_tailor(company, role, clean_jd, selected_track, base_md, master_md)
     return {
@@ -1416,6 +1475,7 @@ def tailor_application_materials(
     fetch_url: bool = True,
     use_ai: bool = True,
     force_track: str = "",
+    progress_cb: Optional[Callable[[str, str, int, str], None]] = None,
 ) -> dict:
     """
     End-to-end customization for an existing tracked application:
@@ -1456,6 +1516,7 @@ def tailor_application_materials(
     fetched_meta: dict = {}
     merged_jd = pasted_jd
     if fetch_url and job_url:
+        _emit_progress(progress_cb, "fetch_jd", "Fetching job posting & salary details", 14, "Retrieving posting details from URL...")
         fetched_meta = fetch_job_posting_from_url(job_url)
         if fetched_meta.get("ok") and fetched_meta.get("jd_text"):
             merged_jd = merge_job_descriptions(pasted_jd, fetched_meta["jd_text"])
@@ -1463,6 +1524,8 @@ def tailor_application_materials(
                 app_rec["salary_range"] = fetched_meta["salary_range"]
             if (not app_rec.get("location") or app_rec.get("location") == "Remote") and fetched_meta.get("location"):
                 app_rec["location"] = fetched_meta["location"]
+    else:
+        _emit_progress(progress_cb, "fetch_jd", "Reading saved job description", 14, "Using captured job description...")
 
     if not app_rec.get("salary_range") and merged_jd:
         extracted_sal = extract_salary_from_text(merged_jd)
@@ -1491,6 +1554,14 @@ def tailor_application_materials(
         elif MASTER_MD_PATH.exists():
             track_md = MASTER_MD_PATH.read_text(encoding="utf-8")
 
+    _emit_progress(
+        progress_cb,
+        "select_track",
+        "Selecting optimal resume track",
+        30,
+        f"Selected track: {TRACK_LABELS.get(selected_track, selected_track)}",
+    )
+
     research_path = app_dir / "company-research.md"
     research_md = research_path.read_text(encoding="utf-8") if research_path.exists() else ""
     master_md = MASTER_MD_PATH.read_text(encoding="utf-8") if MASTER_MD_PATH.exists() else ""
@@ -1504,11 +1575,14 @@ def tailor_application_materials(
         company_research_md=research_md,
         master_resume_md=master_md,
         use_ai=use_ai,
+        progress_cb=progress_cb,
     )
 
     (app_dir / "resume.md").write_text(tailored["resume_md"], encoding="utf-8")
     (app_dir / "cover-letter.md").write_text(tailored["cover_letter_md"], encoding="utf-8")
+    _emit_progress(progress_cb, "tailor_cover", "Saved custom resume & cover letter", 78, "Wrote tailored Markdown documents.")
 
+    _emit_progress(progress_cb, "ats_fit", "Computing ATS keyword fit score & analysis", 84, "Scoring matched and opportunity keywords...")
     fit = analyze_fit(jd_header, tailored["resume_md"])
     matched_str = ", ".join(f"`{k}`" for k in fit["matched_keywords"]) or "None detected yet"
     missing_str = ", ".join(f"`{k}`" for k in fit["missing_keywords"]) or "None — 100% matched!"
@@ -1527,8 +1601,10 @@ def tailor_application_materials(
 """
     (app_dir / "analysis.md").write_text(analysis_md, encoding="utf-8")
 
+    _emit_progress(progress_cb, "build_exports", "Exporting HTML, DOCX & PDF files", 91, "Compiling styled resume and cover letter exports...")
     exports = build_application_docs(slug)
 
+    _emit_progress(progress_cb, "finalize", "Updating pipeline tracker", 97, "Saving application metadata and export paths...")
     app_rec["resume_track"] = selected_track
     app_rec["fit_score"] = fit["fit_score"]
     app_rec["matched_keywords"] = fit["matched_keywords"][:15]
