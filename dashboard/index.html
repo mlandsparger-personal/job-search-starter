@@ -1606,6 +1606,29 @@
       flex-shrink: 0;
       animation: spinInline 0.72s linear infinite;
     }
+    button.btn-syncing,
+    button.btn-syncing:disabled {
+      opacity: 1;
+      cursor: progress;
+      color: var(--link);
+      border-color: rgba(20, 184, 166, 0.55);
+      background: linear-gradient(110deg, var(--accent-soft) 25%, rgba(20, 184, 166, 0.24) 50%, var(--accent-soft) 75%);
+      background-size: 220% 100%;
+      animation: progressShimmer 1.8s linear infinite;
+      box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.18);
+    }
+    body.light button.btn-syncing,
+    body.light button.btn-syncing:disabled {
+      color: var(--accent-hover);
+      border-color: rgba(13, 148, 136, 0.45);
+      background: linear-gradient(110deg, rgba(13, 148, 136, 0.08) 25%, rgba(13, 148, 136, 0.20) 50%, rgba(13, 148, 136, 0.08) 75%);
+      background-size: 220% 100%;
+    }
+    button.btn-syncing .ui-icon {
+      animation: spinInline 0.9s linear infinite;
+      color: var(--accent);
+      transform-origin: center;
+    }
     .task-progress-summary {
       background: var(--surface-sub);
       border: 1px solid var(--border);
@@ -2400,7 +2423,7 @@
         <div class="panel-box" style="flex:1;">
           <h3>
             <span>Lifecycle &amp; Gmail Correspondence</span>
-            <button class="secondary" onclick="syncGmail()">
+            <button id="btnTimelineGmailSync" class="secondary" onclick="syncGmail()">
               <svg class="ui-icon" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               <span>Check Gmail for Replies</span>
             </button>
@@ -7451,11 +7474,25 @@
       });
     }
 
+    let GMAIL_SYNC_IN_FLIGHT = false;
+
     async function syncGmail() {
-      const btn = document.getElementById("btnGmailSync");
-      const days = Number(document.getElementById("gmailDays").value || 30);
-      btn.disabled = true;
-      btn.innerHTML = `${uiIcon("refresh")} <span>Scanning...</span>`;
+      if (GMAIL_SYNC_IN_FLIGHT) return;
+      GMAIL_SYNC_IN_FLIGHT = true;
+      const topBtn = document.getElementById("btnGmailSync");
+      const tlBtn = document.getElementById("btnTimelineGmailSync");
+      const btns = [topBtn, tlBtn].filter(Boolean);
+      const savedHtml = new Map();
+      btns.forEach(b => {
+        savedHtml.set(b, b.innerHTML);
+        b.disabled = true;
+        b.classList.add("btn-syncing");
+        b.setAttribute("aria-busy", "true");
+      });
+      if (topBtn) topBtn.innerHTML = `${uiIcon("refresh")} <span>Syncing...</span>`;
+      if (tlBtn) tlBtn.innerHTML = `${uiIcon("refresh")} <span>Syncing Gmail...</span>`;
+
+      const days = Number(document.getElementById("gmailDays")?.value || 30);
       notify(`Scanning Gmail inbox (last ${days} days)...`);
       try {
         const res = await apiFetch("/api/gmail/sync", {
@@ -7475,8 +7512,15 @@
       } catch (e) {
         alert("Gmail Sync error: " + e);
       } finally {
-        btn.disabled = false;
-        btn.innerHTML = `${uiIcon("refresh")} <span>Sync</span>`;
+        GMAIL_SYNC_IN_FLIGHT = false;
+        btns.forEach(b => {
+          b.disabled = false;
+          b.classList.remove("btn-syncing");
+          b.removeAttribute("aria-busy");
+          if (savedHtml.has(b)) {
+            b.innerHTML = savedHtml.get(b);
+          }
+        });
       }
     }
 
