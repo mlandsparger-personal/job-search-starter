@@ -300,23 +300,63 @@ def _detect_outreach_events(events: List[dict]) -> List[dict]:
     return out
 
 
+_STEALTH_COMPANY_NAMES = {
+    "shared later",
+    "confidential",
+    "confidential company",
+    "stealth",
+    "stealth startup",
+    "stealth mode",
+    "undisclosed",
+    "anonymous",
+    "tbd",
+    "not disclosed",
+    "hidden",
+    "private company",
+}
+
+_LEGAL_SUFFIX_RE = re.compile(
+    r"(?:[\s,]+(?:inc\.?|llc|l\.l\.c\.?|ltd\.?|corp\.?|corporation|company|co\.?|holdings|group|lp|llp|plc))+$",
+    re.IGNORECASE,
+)
+
+
+def _is_stealth_company(company: str) -> bool:
+    norm = re.sub(r"[^a-z0-9\s]", " ", str(company or "").lower())
+    norm = re.sub(r"\s+", " ", norm).strip()
+    return not norm or norm in _STEALTH_COMPANY_NAMES
+
+
+def _clean_company_for_search(company: str) -> str:
+    clean = re.sub(r'["“”]+', "", str(company or "")).strip()
+    clean = re.sub(r"\s+", " ", clean)
+    stripped = _LEGAL_SUFFIX_RE.sub("", clean).strip(" ,.-")
+    return stripped or clean
+
+
 def _track_hiring_manager_query(company: str, role: str, resume_track: str) -> str:
     """Return a targeted LinkedIn People Search URL for the likely Hiring Manager."""
-    clean_co = str(company or "").replace('"', "").strip()
+    if _is_stealth_company(company):
+        return ""
+    clean_co = _clean_company_for_search(company)
+    co_expr = f'"{clean_co}"' if " " in clean_co else clean_co
     role_low = str(role or "").lower()
     tr_low = str(resume_track or "").lower()
 
     if any(k in role_low for k in ("implementation", "solutions", "onboarding", "integrations", "customer success", "partner")) or "edtech" in tr_low:
-        titles_q = '("Head of Implementation" OR "Director of Solutions" OR "Solutions Engineering Manager" OR "Customer Onboarding")'
+        titles_q = '(Implementation OR Solutions OR Onboarding OR "Customer Success")'
     elif any(k in role_low for k in ("qa", "quality", "test", "release engineering")) or "qa-release" in tr_low:
-        titles_q = '("QA Manager" OR "Quality Engineering Manager" OR "Director of Quality" OR "VP Engineering")'
+        titles_q = '(QA OR Quality OR "VP of Engineering" OR "Engineering Manager")'
     elif "director-of-tech" in tr_low or ("director" in role_low and "it" in role_low):
-        titles_q = '("CTO" OR "VP of Technology" OR "VP Engineering" OR "Head of IT")'
+        titles_q = '(CTO OR CIO OR "VP of Engineering" OR "VP of Technology" OR "Head of IT")'
     else:
-        titles_q = '("SRE Manager" OR "Director of Infrastructure" OR "Platform Engineering Manager" OR "VP Infrastructure")'
+        titles_q = '(SRE OR Infrastructure OR Platform OR DevOps OR "VP of Engineering")'
 
-    kw = f'"{clean_co}" {titles_q}' if clean_co else titles_q
-    return "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode({"keywords": kw})
+    kw = f"{co_expr} AND {titles_q}" if clean_co else titles_q
+    return "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
+        {"keywords": kw, "origin": "GLOBAL_SEARCH_HEADER"},
+        quote_via=urllib.parse.quote,
+    )
 
 
 def _truncate_linkedin_note(text: str, limit: int = 295) -> str:
@@ -393,14 +433,35 @@ def build_hiring_manager_outreach_kit(
         urgency = "medium" if days_silent <= 21 else "low"
         stage_label = f"{days_silent}d silent — Final Bump"
 
-    clean_co = company.replace('"', "").strip()
-    linkedin_hm_url = _track_hiring_manager_query(company, role, resume_track)
-    recruiter_kw = f'"{clean_co}" ("Technical Recruiter" OR "Talent Acquisition" OR "Recruiting")' if clean_co else '("Technical Recruiter" OR "Talent Acquisition")'
-    linkedin_recruiter_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode({"keywords": recruiter_kw})
-    network_kw = f'"{clean_co}"' if clean_co else role
-    linkedin_network_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
-        {"keywords": network_kw, "network": '["F","S"]'}
-    )
+    is_stealth = _is_stealth_company(company)
+    clean_co = _clean_company_for_search(company)
+    job_url = str(rec.get("job_url") or "").strip()
+    if is_stealth:
+        linkedin_hm_url = ""
+        linkedin_recruiter_url = ""
+        linkedin_people_url = ""
+        linkedin_network_url = ""
+        stealth_note = (
+            f'"{company}" appears to be a stealth or confidential listing with no public company page on LinkedIn. '
+            f"Open the original job posting to check for a listed hiring team or recruiter."
+        )
+    else:
+        co_expr = f'"{clean_co}"' if " " in clean_co else clean_co
+        linkedin_hm_url = _track_hiring_manager_query(company, role, resume_track)
+        recruiter_kw = f'{co_expr} AND (Recruiter OR Recruiting OR "Talent Acquisition" OR People)' if clean_co else '(Recruiter OR "Talent Acquisition")'
+        linkedin_recruiter_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
+            {"keywords": recruiter_kw, "origin": "GLOBAL_SEARCH_HEADER"},
+            quote_via=urllib.parse.quote,
+        )
+        linkedin_people_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
+            {"keywords": clean_co or role, "origin": "GLOBAL_SEARCH_HEADER"},
+            quote_via=urllib.parse.quote,
+        )
+        linkedin_network_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
+            {"keywords": clean_co or role, "network": '["F","S"]', "origin": "FACETED_SEARCH"},
+            quote_via=urllib.parse.quote,
+        )
+        stealth_note = ""
 
     cand_name, _, signature = _format_candidate_signature()
     kw_short = ", ".join(matched_kws[:2]) if matched_kws else "systems architecture & delivery"
@@ -469,8 +530,13 @@ def build_hiring_manager_outreach_kit(
         "urgency": urgency,
         "stage_label": stage_label,
         "is_sweet_spot": days_silent is not None and 5 <= days_silent <= 21,
+        "job_url": job_url,
+        "search_company": clean_co,
+        "is_stealth_company": is_stealth,
+        "stealth_note": stealth_note,
         "linkedin_hm_url": linkedin_hm_url,
         "linkedin_recruiter_url": linkedin_recruiter_url,
+        "linkedin_people_url": linkedin_people_url,
         "linkedin_network_url": linkedin_network_url,
         "linkedin_connect_note": linkedin_connect_note,
         "linkedin_connect_chars": len(linkedin_connect_note),
@@ -508,6 +574,7 @@ def get_followup_queue(
     queue.sort(
         key=lambda item: (
             0 if 5 <= int(item.get("days_silent") or 0) <= 21 else 1,
+            1 if item.get("is_stealth_company") else 0,
             -int(item.get("fit_score") or 0),
             int(item.get("days_silent") or 0),
         )

@@ -2441,11 +2441,13 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <a id="outreachHmLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Find Hiring Manager</a>
             <a id="outreachRecruiterLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Find Recruiter</a>
+            <a id="outreachPeopleLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> All People</a>
             <a id="outreachNetworkLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 1st/2nd° Connections</a>
             <button type="button" class="secondary" onclick="openEmailModal('followup')" style="margin-left:auto;">
               <svg class="ui-icon" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> <span>Open Follow-Up Email Draft</span>
             </button>
           </div>
+          <div id="outreachStealthNotice" style="display:none;padding:9px 12px;border-radius:var(--radius-sm);background:var(--warn-dim);border:1px solid rgba(245,158,11,0.3);font-size:12px;color:var(--text-secondary);align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"></div>
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <label class="form-label" for="outreachConnectNote" style="margin:0;">LinkedIn Connect Note (300-char limit)</label>
@@ -7836,6 +7838,22 @@
 
       listEl.innerHTML = visible.map(it => {
         const urgentCls = it.urgency === "high" ? "mid" : (it.urgency === "medium" ? "blue" : "");
+        const stealthBadge = it.is_stealth_company ? `<span class="badge mid">Stealth / Confidential</span>` : "";
+        const hmUrl = getSafeHttpUrl(it.linkedin_hm_url);
+        const recUrl = getSafeHttpUrl(it.linkedin_recruiter_url);
+        const pplUrl = getSafeHttpUrl(it.linkedin_people_url);
+        const netUrl = getSafeHttpUrl(it.linkedin_network_url);
+        const postUrl = getSafeHttpUrl(it.job_url);
+        const searchLinksHtml = it.is_stealth_company
+          ? (postUrl
+              ? `<a href="${escapeAttr(postUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Stealth/confidential company — check original posting for hiring team">${uiIcon("external", true)} Check Job Posting</a>`
+              : `<span style="font-size:11.5px;color:var(--muted);padding:0 6px;">Hidden company</span>`)
+          : `
+              <a href="${escapeAttr(hmUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search likely Hiring Managers on LinkedIn">${uiIcon("user", true)} Hiring Mgr</a>
+              <a href="${escapeAttr(recUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search Technical Recruiters on LinkedIn">${uiIcon("search", true)} Recruiter</a>
+              <a href="${escapeAttr(pplUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Browse all employees at company on LinkedIn">${uiIcon("user", true)} All People</a>
+              <a href="${escapeAttr(netUrl || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Find 1st & 2nd degree connections at company">${uiIcon("sparkles", true)} Network</a>
+            `;
         return `
           <div class="card-surface" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;">
             <div style="flex:1;min-width:220px;cursor:pointer;" onclick="openApp('${escapeAttr(it.slug)}');showAppSubtab('timeline');">
@@ -7844,12 +7862,11 @@
                 <span style="color:var(--text-secondary);font-size:12.5px;">— ${escapeHtml(it.role)}</span>
                 <span class="badge ${urgentCls} tnum">${Number(it.days_silent || 0)}d silent</span>
                 <span class="badge good tnum">${Number(it.fit_score || 0)}% Fit</span>
+                ${stealthBadge}
               </div>
             </div>
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-              <a href="${escapeAttr(it.linkedin_hm_url || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search likely Hiring Managers on LinkedIn">${uiIcon("user", true)} Hiring Mgr</a>
-              <a href="${escapeAttr(it.linkedin_recruiter_url || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search Technical Recruiters on LinkedIn">${uiIcon("search", true)} Recruiter</a>
-              <a href="${escapeAttr(it.linkedin_network_url || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Find 1st & 2nd degree connections at company">${uiIcon("sparkles", true)} Network</a>
+              ${searchLinksHtml}
               <button type="button" class="chip" onclick="copyFollowupNoteFromQueue('${escapeAttr(it.slug)}')">${uiIcon("copy", true)} <span>Copy Note</span></button>
               <button type="button" class="chip" onclick="openFollowupEmailFromQueue('${escapeAttr(it.slug)}')">${uiIcon("mail", true)} <span>Email</span></button>
               <button type="button" class="chip active" onclick="logOutreachFromQueue('${escapeAttr(it.slug)}', this)">${uiIcon("check", true)} <span>Log Sent</span></button>
@@ -8313,10 +8330,29 @@
       }
       const hm = document.getElementById("outreachHmLink");
       const rec = document.getElementById("outreachRecruiterLink");
+      const ppl = document.getElementById("outreachPeopleLink");
       const net = document.getElementById("outreachNetworkLink");
-      if (hm) hm.href = getSafeHttpUrl(kit.linkedin_hm_url) || "https://www.linkedin.com/";
-      if (rec) rec.href = getSafeHttpUrl(kit.linkedin_recruiter_url) || "https://www.linkedin.com/";
-      if (net) net.href = getSafeHttpUrl(kit.linkedin_network_url) || "https://www.linkedin.com/";
+      const stealthEl = document.getElementById("outreachStealthNotice");
+      const isStealth = Boolean(kit.is_stealth_company);
+      if (isStealth) {
+        [hm, rec, ppl, net].forEach(el => { if (el) el.style.display = "none"; });
+        if (stealthEl) {
+          const postUrl = getSafeHttpUrl(kit.job_url);
+          const noteTxt = escapeHtml(kit.stealth_note || "Stealth or confidential company listing — check the original job posting for hiring contacts.");
+          stealthEl.innerHTML = `<span>${noteTxt}</span>${postUrl ? `<a href="${escapeAttr(postUrl)}" target="_blank" rel="noopener noreferrer" class="doc-link-pill">${uiIcon("external", true)} Check Original Job Posting</a>` : ""}`;
+          stealthEl.style.display = "flex";
+        }
+      } else {
+        [hm, rec, ppl, net].forEach(el => { if (el) el.style.display = "inline-flex"; });
+        if (hm) hm.href = getSafeHttpUrl(kit.linkedin_hm_url) || "https://www.linkedin.com/";
+        if (rec) rec.href = getSafeHttpUrl(kit.linkedin_recruiter_url) || "https://www.linkedin.com/";
+        if (ppl) ppl.href = getSafeHttpUrl(kit.linkedin_people_url) || "https://www.linkedin.com/";
+        if (net) net.href = getSafeHttpUrl(kit.linkedin_network_url) || "https://www.linkedin.com/";
+        if (stealthEl) {
+          stealthEl.style.display = "none";
+          stealthEl.innerHTML = "";
+        }
+      }
       const cnEl = document.getElementById("outreachConnectNote");
       if (cnEl) cnEl.value = kit.linkedin_connect_note || "";
       const dmEl = document.getElementById("outreachInmailText");

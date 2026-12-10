@@ -3006,13 +3006,24 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
 
             app_sweet = {
                 "slug": "acme-edtech-solutions-lead",
-                "company": "Acme EdTech",
+                "company": "Acme EdTech, LLC",
                 "role": "Solutions Integration Lead",
                 "status": "Applied",
                 "applied_date": "2026-12-01",
                 "fit_score": 92,
                 "resume_track": "edtech-integration-resume",
                 "matched_keywords": ["OneRoster", "REST API", "SSO", "Kubernetes"],
+            }
+            app_stealth = {
+                "slug": "shared-later-product-qa-engineer",
+                "company": "Shared Later",
+                "role": "Product QA Engineer",
+                "status": "Applied",
+                "applied_date": "2026-12-04",
+                "fit_score": 100,
+                "resume_track": "qa-release-leadership-resume",
+                "job_url": "https://www.linkedin.com/jobs/view/4498536607/",
+                "matched_keywords": ["QA", "Playwright"],
             }
             app_fresh = {
                 "slug": "freshco-qa-lead",
@@ -3034,10 +3045,11 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 "resume_track": "sre-cloudops-resume",
             }
             (apps_dir / app_sweet["slug"]).mkdir(parents=True)
+            (apps_dir / app_stealth["slug"]).mkdir(parents=True)
             (apps_dir / app_fresh["slug"]).mkdir(parents=True)
             (apps_dir / app_rejected["slug"]).mkdir(parents=True)
             tracker_path = tracker_dir / "applications.json"
-            tracker_path.write_text(json.dumps({"applications": [app_sweet, app_fresh, app_rejected]}), encoding="utf-8")
+            tracker_path.write_text(json.dumps({"applications": [app_sweet, app_stealth, app_fresh, app_rejected]}), encoding="utf-8")
 
             ref_day = datetime.date(2026, 12, 10)
             with (
@@ -3056,10 +3068,16 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertEqual(kit["days_silent"], 9)
                 self.assertTrue(kit["needs_followup"])
                 self.assertTrue(kit["is_sweet_spot"])
+                self.assertFalse(kit["is_stealth_company"])
+                self.assertEqual(kit["search_company"], "Acme EdTech")
                 self.assertLessEqual(len(kit["linkedin_connect_note"]), 295)
                 self.assertIn("linkedin.com/search/results/people/", kit["linkedin_hm_url"])
-                self.assertIn("Head+of+Implementation", kit["linkedin_hm_url"])
-                self.assertIn("Technical+Recruiter", kit["linkedin_recruiter_url"])
+                self.assertIn("origin=GLOBAL_SEARCH_HEADER", kit["linkedin_hm_url"])
+                self.assertIn("%22Acme%20EdTech%22", kit["linkedin_hm_url"])
+                self.assertNotIn("LLC", kit["linkedin_hm_url"])
+                self.assertIn("Implementation", kit["linkedin_hm_url"])
+                self.assertIn("Recruiter", kit["linkedin_recruiter_url"])
+                self.assertIn("linkedin.com/search/results/people/", kit["linkedin_people_url"])
                 self.assertIn("mail.google.com/mail/", kit["followup_email"]["gmail_compose_url"])
                 combined_drafts = " ".join([
                     kit["linkedin_connect_note"],
@@ -3069,8 +3087,18 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertNotIn("20+ yrs", combined_drafts)
                 self.assertNotIn("80%", combined_drafts)
 
-                q = email_sender.get_followup_queue([app_sweet, app_fresh, app_rejected], min_days=5, today=ref_day)
-                self.assertEqual([item["slug"] for item in q], [app_sweet["slug"]])
+                stealth_kit = email_sender.build_hiring_manager_outreach_kit(app_stealth["slug"], app_rec=app_stealth, today=ref_day)
+                self.assertTrue(stealth_kit["is_stealth_company"])
+                self.assertEqual(stealth_kit["linkedin_hm_url"], "")
+                self.assertEqual(stealth_kit["linkedin_recruiter_url"], "")
+                self.assertEqual(stealth_kit["linkedin_people_url"], "")
+                self.assertEqual(stealth_kit["linkedin_network_url"], "")
+                self.assertIn("stealth", stealth_kit["stealth_note"].lower())
+                self.assertEqual(stealth_kit["job_url"], app_stealth["job_url"])
+
+                # Identifiable company sorts before stealth/confidential listing even when stealth has higher fit score
+                q = email_sender.get_followup_queue([app_stealth, app_sweet, app_fresh, app_rejected], min_days=5, today=ref_day)
+                self.assertEqual([item["slug"] for item in q], [app_sweet["slug"], app_stealth["slug"]])
 
                 # Logging a LinkedIn outreach clears the sweet-spot item from queue immediately
                 log_res = email_sender.log_outreach_touchpoint(
@@ -3082,7 +3110,7 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertTrue(log_res["ok"])
                 updated_apps = job_manager.load_tracker()["applications"]
                 q_after = email_sender.get_followup_queue(updated_apps, min_days=5, today=ref_day)
-                self.assertEqual(q_after, [])
+                self.assertEqual([item["slug"] for item in q_after], [app_stealth["slug"]])
 
     def test_resume_tailor_strips_legacy_edu_years_and_adds_selected_impact(self) -> None:
         base_md = (
