@@ -1202,6 +1202,41 @@ def _build_heuristic_cover_paragraphs(
     return p1, p2, p3
 
 
+def _strip_legacy_edu_years(resume_md: str) -> str:
+    """Remove graduation/certification years older than ~15 years from the Education section only."""
+    m_edu = re.search(r"(^##\s+Education[^\n]*\n)([\s\S]*?)(?=\n##\s+|\Z)", resume_md, flags=re.IGNORECASE | re.MULTILINE)
+    if not m_edu:
+        return resume_md
+    body = re.sub(r"\s*\(\s*(?:19\d{2}|200\d|201[01])\s*\)", "", m_edu.group(2))
+    return resume_md[: m_edu.start(2)] + body + resume_md[m_edu.end(2) :]
+
+
+def _inject_selected_impact_section(
+    resume_md: str,
+    domain: str,
+    bullets: List[str],
+) -> str:
+    """Insert a crisp 3-bullet top-of-page Selected Impact block right below Summary for Implementation/QA roles."""
+    if domain not in ("implementation", "qa") or "## selected " in resume_md.lower():
+        return resume_md
+    domain_kws = (
+        ("implementation", "integration", "onboarding", "migration", "client", "customer", "oneroster", "sis", "lms", "district", "playbook", "escalation")
+        if domain == "implementation"
+        else ("qa", "quality", "test", "automation", "release", "selenium", "playwright", "gate", "ci/cd", "80%", "jira", "regression")
+    )
+    picked = _pick_domain_bullets(bullets, domain_kws, limit=3)
+    if len(picked) < 2:
+        return resume_md
+    heading = "## Selected Implementation & Delivery Impact" if domain == "implementation" else "## Selected Quality Engineering Impact"
+    block = f"{heading}\n\n" + "\n".join(f"- {b}" for b in picked) + "\n\n"
+
+    for marker in ("## Core Competencies", "## Professional Experience"):
+        idx = resume_md.find(marker)
+        if idx > 0:
+            return resume_md[:idx].rstrip() + "\n\n" + block + resume_md[idx:]
+    return resume_md
+
+
 def _deterministic_tailor(
     company: str,
     role: str,
@@ -1216,6 +1251,7 @@ def _deterministic_tailor(
     cand_name, contact_line, signoff_contact = _extract_contact_metadata(source_md)
     passion_ctx = _match_passion_context(company, role, jd_text)
     ranked_projects = _select_relevant_projects(_extract_personal_projects(source_md), role, jd_text, passion_ctx)
+    facts = _extract_resume_career_facts(source_md)
 
     # 1. Tailor Resume Headline & Clean Contact Line (zero emojis)
     clean_lines = _strip_emojis(source_md).splitlines()
@@ -1241,6 +1277,8 @@ def _deterministic_tailor(
         out_lines.append(ln)
 
     tailored_resume = "\n".join(out_lines).strip() + "\n"
+    tailored_resume = _strip_legacy_edu_years(tailored_resume)
+    tailored_resume = _inject_selected_impact_section(tailored_resume, domain, facts.get("bullets") or [])
 
     # Reorder Core Competencies bullets so domain-relevant lines appear first
     if "## Core Competencies" in tailored_resume and "## Professional Experience" in tailored_resume:
@@ -1378,17 +1416,20 @@ NON-NEGOTIABLE GUARDRAILS:
 1. ZERO FABRICATION: ONLY cite employers, schools, titles, projects, and date ranges present in the CANONICAL MASTER RESUME above. Never invent any employer, school, project, metric, or date.
 2. ZERO EMOJIS: Do not use any emoji characters anywhere in the resume or cover letter. Separate contact items with " · ".
 3. RESUME TAILORING FOR EXACT ROLE ({role}):
+   - STRICT LENGTH & 6-SECOND SKIM DISCIPLINE: Keep total length between **620 and 720 words** so the PDF fits strictly within **2 pages** (never spill onto page 3). Omit graduation years and legacy certifications older than 15 years unless explicitly requested by the JD.
    - Keep Markdown sections cleanly structured:
      - `# <Name>`
      - `**<Customized Role-Aligned Headline>**`
      - `<Single contact line with · separators>`
-     - `## Professional Summary` (3 crisp sentences tailored directly to {company} and {role})
+     - `## Professional Summary` (2–3 crisp sentences tailored directly to {company} and {role})
+     - For **Implementation / Solutions / Integrations / Customer Success** or **QA / Quality / Release** roles: include `## Selected <Domain> Impact` with 3 concise high-signal bullets right below Summary surfacing your strongest verified domain wins in the top third of Page 1, and reframe recent CloudOps/SRE roles around stakeholder delivery, migration playbooks, release verification, and Tier-3 troubleshooting.
+     - For **SRE / CloudOps / Platform** roles: lead bullets with production cloud/observability architecture and operational outcomes, presenting AI coding assistants as a supporting accelerator rather than the headline of multiple bullets.
      - `## Core Competencies` (4–5 concise bold-labeled bullets reordered and emphasized for {role}'s top JD requirements)
      - `## Professional Experience` with EVERY verified employer header formatted strictly on two lines:
        `### <Role> | <Company – Location>`
        `<Date Range>`
-       Follow each with concise, impact-focused bullets reframed to highlight the experience most relevant to {role} (e.g., if Implementation/Onboarding/Management: emphasize customer onboarding, migrations, coaching teams/contractors, escalation ownership, cross-functional alignment with Product/Engineering, and process playbooks while dialing back deep Kubernetes/Prometheus jargon; if SRE/CloudOps: emphasize telemetry, alert governance, GitOps, multi-cloud reliability; if QA: emphasize release gates, automation, test strategy).
-     - Preserve `## Key Personal Projects` (ordering the highest-relevance personal project first when applicable, keeping 1 concise truthful bullet per project) and `## Education & Certifications`.
+       Follow each with concise, impact-focused bullets reframed to highlight the experience most relevant to {role}. Condense roles older than ~12 years into a single compact summary block (keeping campus/school leadership only when targeting K-12 EdTech or Director of Technology roles).
+     - Preserve `## Key Personal Projects` (ordering the highest-relevance personal project first when applicable, keeping 1 concise bullet per project) and `## Education`.
 4. COVER LETTER TAILORING (240–320 words, modern executive tone, zero fluff):
    - Format with `# <Name>`, `<Single contact line>`, today's date ({datetime.date.today().strftime("%B %d, %Y")}), `Hiring Team`, `{company}`, `**Re: {role}**`, `Dear {company} Hiring Team,`, 3 focused paragraphs addressing {company}'s actual mission/product and {role}'s specific responsibilities with 2–3 concrete truthful career examples (never dump unrelated observability boilerplate unless the role is CloudOps/SRE), naturally weave in genuine domain passion and the highest-relevance personal project above when strongly aligned, and end with a clean sign-off.
 

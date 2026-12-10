@@ -2021,6 +2021,22 @@
         </div>
       </div>
 
+      <!-- FOLLOW-UP & WARM OUTREACH QUEUE -->
+      <div class="panel-box" id="pipelineFollowupPanel" style="display:none;flex:0 0 auto;border-left:3px solid var(--warn);">
+        <h3>
+          <span class="panel-title-group">
+            <svg class="ui-icon" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            <span>Needs Follow-Up &amp; Warm Outreach</span>
+            <span class="badge mid" id="followupQueueCountBadge">0 silent</span>
+          </span>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="chip" id="btnFollowupArchiveToggle" onclick="toggleFollowupArchiveMode()">Show 21d+ Archive</button>
+          </div>
+        </h3>
+        <div id="pipelineFollowupMeta" style="font-size:12px;color:var(--text-secondary);"></div>
+        <div id="pipelineFollowupList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
       <div class="panel-box" style="flex:1;">
         <div class="pipeline-toolbar">
           <div class="pipeline-toolbar-top">
@@ -2414,6 +2430,45 @@
 
       <!-- SUBTAB 1: TIMELINE & EMAIL CORRESPONDENCE -->
       <div id="pane-timeline" style="display:flex;flex-direction:column;gap:14px;flex:1;">
+        <div class="panel-box" id="appOutreachKitCard" style="flex:0 0 auto;border-left:3px solid var(--accent);">
+          <h3>
+            <span class="panel-title-group">
+              <svg class="ui-icon" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              <span>Hiring Manager &amp; Recruiter Outreach Kit</span>
+            </span>
+            <span class="badge blue" id="outreachStageBadge">Outreach Ready</span>
+          </h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <a id="outreachHmLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Find Hiring Manager</a>
+            <a id="outreachRecruiterLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Find Recruiter</a>
+            <a id="outreachNetworkLink" href="#" target="_blank" rel="noopener noreferrer" class="doc-link-pill"><svg class="ui-icon-sm" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 1st/2nd° Connections</a>
+            <button type="button" class="secondary" onclick="openEmailModal('followup')" style="margin-left:auto;">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> <span>Open Follow-Up Email Draft</span>
+            </button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <label class="form-label" for="outreachConnectNote" style="margin:0;">LinkedIn Connect Note (300-char limit)</label>
+              <span id="outreachNoteChars" class="badge tnum">0 / 300 chars</span>
+            </div>
+            <textarea id="outreachConnectNote" rows="2" oninput="updateOutreachCharCount()" style="min-height:54px;font-family:inherit;"></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="secondary" onclick="copyAppOutreachNote()"><svg class="ui-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> <span>Copy Connect Note</span></button>
+              <button type="button" onclick="logAppOutreach('linkedin_connect')"><svg class="ui-icon" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> <span>Log LinkedIn Sent</span></button>
+            </div>
+          </div>
+          <details>
+            <summary style="cursor:pointer;font-size:12px;color:var(--link);font-weight:600;">View Full Hiring Manager / Recruiter Direct Message (InMail / DM)</summary>
+            <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+              <textarea id="outreachInmailText" rows="5" style="min-height:105px;font-family:inherit;"></textarea>
+              <div style="display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="secondary" onclick="copyAppOutreachInmail()"><svg class="ui-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> <span>Copy DM</span></button>
+                <button type="button" onclick="logAppOutreach('linkedin_dm')"><svg class="ui-icon" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> <span>Log DM Sent</span></button>
+              </div>
+            </div>
+          </details>
+        </div>
+
         <div class="panel-box" style="flex:0 0 auto;">
           <h3>
             <span>Log Activity or Note</span>
@@ -3133,6 +3188,16 @@
                 <input type="checkbox" id="discoverShowTracked" onchange="renderDiscoveredJobs()" style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
                 <span id="discoverShowTrackedLabel">Show Tracked Roles</span>
               </label>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);cursor:pointer;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-sub);white-space:nowrap;" title="Highlight and filter positions posted within the last 48 hours for maximum early-applicant traction">
+                <input type="checkbox" id="discoverFreshOnly" onchange="renderDiscoveredJobs()" style="height:auto;width:auto;padding:0;margin:0;accent-color:var(--accent);" />
+                <span id="discoverFreshCountLabel">Fresh &lt;48h</span>
+              </label>
+              <select id="discoverSortSelect" onchange="renderDiscoveredJobs()" aria-label="Sort discovered jobs" style="height:32px;font-size:12px;">
+                <option value="priority">Sort: Priority (Skill + Passion)</option>
+                <option value="newest">Sort: Newest Posted First</option>
+                <option value="skill">Sort: Highest Skill Fit</option>
+                <option value="passion">Sort: Highest Passion Fit</option>
+              </select>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button class="secondary" id="btnSendDigest" onclick="sendScoutDigestNow(false)" title="Send today's Passion Scout morning digest to Slack now">
@@ -4871,6 +4936,8 @@
         ).join("");
       }
 
+      renderFollowupQueuePanel();
+
       const q = ((document.getElementById("pipelineSearchInput") || {}).value || "").toLowerCase().trim();
       let filtered = apps.filter(a => {
         const s = (a.status || "").toLowerCase();
@@ -5788,19 +5855,6 @@
         );
       }
 
-      filtered.sort((a, b) => {
-        const pa = Number(a.priority_score ?? a.fit_score ?? 0);
-        const pb = Number(b.priority_score ?? b.fit_score ?? 0);
-        if (pb !== pa) return pb - pa;
-        const sa = Number(a.skill_fit ?? a.fit_score ?? 0);
-        const sb = Number(b.skill_fit ?? b.fit_score ?? 0);
-        if (sb !== sa) return sb - sa;
-        const fa = Number(a.passion_fit ?? 0);
-        const fb = Number(b.passion_fit ?? 0);
-        if (fb !== fa) return fb - fa;
-        return String(b.updated_at || b.posted_at || "").localeCompare(String(a.updated_at || a.posted_at || ""));
-      });
-
       const existingApps = (STATE.tracker && STATE.tracker.applications) || [];
       const cleanRoleSlug = (r) => String(r || "")
         .replace(/[\uE000-\uF8FF\uFFFD→➔➜➝➞▶▸►›»↗←↑↓]/g, " ")
@@ -5829,6 +5883,33 @@
         );
       };
 
+      const getJobAgeInfo = (j) => {
+        let ageHours = null;
+        const rawDate = String(j.posted_at || j.updated_at || "").trim();
+        if (rawDate) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+            const [y, m, d] = rawDate.split("-").map(Number);
+            const postedUtc = Date.UTC(y, m - 1, d, 12, 0, 0);
+            ageHours = Math.max(0, (Date.now() - postedUtc) / 3600000);
+          } else {
+            const parsedMs = Date.parse(rawDate);
+            if (!Number.isNaN(parsedMs)) {
+              ageHours = Math.max(0, (Date.now() - parsedMs) / 3600000);
+            }
+          }
+        }
+        if (ageHours === null && typeof j.age_hours === "number") {
+          ageHours = j.age_hours;
+        }
+        const isFresh48h = ageHours !== null ? ageHours <= 48 : Boolean(j.is_fresh_48h);
+        const isNewToday = ageHours !== null && ageHours <= 24;
+        const ageDays = ageHours !== null ? Math.floor(ageHours / 24) : null;
+        return { ageHours, isFresh48h, isNewToday, ageDays };
+      };
+
+      const freshOnly = Boolean(document.getElementById("discoverFreshOnly")?.checked);
+      const sortMode = (document.getElementById("discoverSortSelect")?.value) || "priority";
+
       const trackedMatchesCount = filtered.filter(isJobTracked).length;
       const showTrackedLbl = document.getElementById("discoverShowTrackedLabel");
       if (showTrackedLbl) {
@@ -5840,6 +5921,42 @@
         filtered = filtered.filter(j => !isJobTracked(j));
       }
 
+      const freshMatchesCount = filtered.filter(j => getJobAgeInfo(j).isFresh48h).length;
+      const freshLbl = document.getElementById("discoverFreshCountLabel");
+      if (freshLbl) {
+        freshLbl.textContent = `Fresh <48h (${freshMatchesCount})`;
+      }
+      if (freshOnly) {
+        filtered = filtered.filter(j => getJobAgeInfo(j).isFresh48h);
+      }
+
+      filtered.sort((a, b) => {
+        if (sortMode === "newest") {
+          const da = String(a.posted_at || a.updated_at || "");
+          const db = String(b.posted_at || b.updated_at || "");
+          const cmp = db.localeCompare(da);
+          if (cmp !== 0) return cmp;
+        } else if (sortMode === "skill") {
+          const sa = Number(a.skill_fit ?? a.fit_score ?? 0);
+          const sb = Number(b.skill_fit ?? b.fit_score ?? 0);
+          if (sb !== sa) return sb - sa;
+        } else if (sortMode === "passion") {
+          const fa = Number(a.passion_fit ?? 0);
+          const fb = Number(b.passion_fit ?? 0);
+          if (fb !== fa) return fb - fa;
+        }
+        const pa = Number(a.priority_score ?? a.fit_score ?? 0);
+        const pb = Number(b.priority_score ?? b.fit_score ?? 0);
+        if (pb !== pa) return pb - pa;
+        const sa = Number(a.skill_fit ?? a.fit_score ?? 0);
+        const sb = Number(b.skill_fit ?? b.fit_score ?? 0);
+        if (sb !== sa) return sb - sa;
+        const fa = Number(a.passion_fit ?? 0);
+        const fb = Number(b.passion_fit ?? 0);
+        if (fb !== fa) return fb - fa;
+        return String(b.posted_at || b.updated_at || "").localeCompare(String(a.posted_at || a.updated_at || ""));
+      });
+
       const countLbl = document.getElementById("discoverCountLabel");
       if (countLbl) {
         const hiddenNote = !showTracked && trackedMatchesCount > 0 ? `, ${trackedMatchesCount} tracked hidden` : "";
@@ -5849,9 +5966,11 @@
       const container = document.getElementById("discoveredJobsContainer");
       if (!container) return;
       if (!filtered.length) {
-        container.innerHTML = (!showTracked && trackedMatchesCount > 0)
-          ? `<div style="padding:24px;text-align:center;color:var(--muted);">All ${trackedMatchesCount} matching positions are already in your Pipeline. Check <b>Show Tracked Roles</b> above to display them.</div>`
-          : `<div style="padding:24px;text-align:center;color:var(--muted);">No cached positions match the active filters. Click <b>Run Passion Scout</b> (or press Enter) to scan live boards.</div>`;
+        container.innerHTML = freshOnly
+          ? `<div style="padding:24px;text-align:center;color:var(--muted);">No positions posted within 48 hours match the current filters. Uncheck <b>Fresh &lt;48h</b> or click <b>Run Passion Scout</b>.</div>`
+          : ((!showTracked && trackedMatchesCount > 0)
+            ? `<div style="padding:24px;text-align:center;color:var(--muted);">All ${trackedMatchesCount} matching positions are already in your Pipeline. Check <b>Show Tracked Roles</b> above to display them.</div>`
+            : `<div style="padding:24px;text-align:center;color:var(--muted);">No cached positions match the active filters. Click <b>Run Passion Scout</b> (or press Enter) to scan live boards.</div>`);
         return;
       }
 
@@ -5866,10 +5985,18 @@
         const prioClass = priorityScore >= 75 ? "good" : (priorityScore >= 50 ? "blue" : "mid");
         const skillClass = skillFit >= 75 ? "good" : (skillFit >= 50 ? "blue" : "mid");
         const passionClass = passionFit >= 70 ? "purple" : (passionFit >= 40 ? "blue" : "");
+        const ageInfo = getJobAgeInfo(j);
+        const freshBadge = ageInfo.isNewToday
+          ? `<span class="badge good">New Today</span>`
+          : (ageInfo.isFresh48h
+            ? `<span class="badge good">Fresh &lt;48h</span>`
+            : (ageInfo.ageDays !== null && ageInfo.ageDays >= 14
+              ? `<span class="badge">${ageInfo.ageDays}d old</span>`
+              : ""));
 
         const jUrl = getSafeHttpUrl(j.url || j.job_url, `${j.company || ""} ${j.role || ""}`.trim());
         const jTrackLbl = j.track_label || j.recommended_track_label || j.recommended_track || "";
-        const jPosted = j.updated_at || j.posted_at || "";
+        const jPosted = j.posted_at || j.updated_at || "";
         const alreadyTracked = isJobTracked(j);
         const fbState = j.feedback_state || (fbIndex[j.id] && fbIndex[j.id].action) || "";
         const isLiked = fbState === "like";
@@ -5889,6 +6016,7 @@
               <div style="flex:1;min-width:260px;">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                   <span style="font-weight:700;font-size:14.5px;color:var(--text);">${escapeHtml(j.company)} — ${escapeHtml(j.role)}</span>
+                  ${freshBadge}
                   ${inPassionDomain && domainBadgeText ? `<span class="badge blue">${escapeHtml(domainBadgeText)}</span>` : ""}
                   <span class="badge ${prioClass}">Priority ${priorityScore}%</span>
                   <span class="badge ${skillClass}">Skill ${skillFit}%</span>
@@ -5902,7 +6030,7 @@
                 </div>
                 <div style="font-size:12px;color:var(--text-secondary);margin-top:5px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
                   <span style="display:inline-flex;align-items:center;gap:4px;">${uiIcon("map-pin", true)} ${escapeHtml(j.location || "Remote / US")}</span>
-                  ${jPosted ? `<span style="display:inline-flex;align-items:center;gap:4px;">${uiIcon("clock", true)} ${escapeHtml(String(jPosted).substring(0, 10))}</span>` : ""}
+                  ${jPosted ? `<span style="display:inline-flex;align-items:center;gap:4px;">${uiIcon("clock", true)} ${escapeHtml(String(jPosted).substring(0, 10))}${ageInfo.ageDays !== null ? ` <span style="color:var(--muted);">(${ageInfo.ageDays === 0 ? "today" : `${ageInfo.ageDays}d ago`})</span>` : ""}</span>` : ""}
                   ${j.salary_range ? `<span>${escapeHtml(j.salary_range)}</span>` : ""}
                 </div>
               </div>
@@ -7668,6 +7796,106 @@
       }
     }
 
+    let SHOW_FOLLOWUP_ARCHIVE = false;
+
+    function toggleFollowupArchiveMode() {
+      SHOW_FOLLOWUP_ARCHIVE = !SHOW_FOLLOWUP_ARCHIVE;
+      renderFollowupQueuePanel();
+    }
+
+    function renderFollowupQueuePanel() {
+      const panel = document.getElementById("pipelineFollowupPanel");
+      const listEl = document.getElementById("pipelineFollowupList");
+      const countBadge = document.getElementById("followupQueueCountBadge");
+      const metaEl = document.getElementById("pipelineFollowupMeta");
+      const archBtn = document.getElementById("btnFollowupArchiveToggle");
+      if (!panel || !listEl) return;
+
+      const queue = Array.isArray(STATE.followup_queue) ? STATE.followup_queue : [];
+      if (!queue.length) {
+        panel.style.display = "none";
+        return;
+      }
+      panel.style.display = "flex";
+      const sweetSpot = queue.filter(it => it.is_sweet_spot);
+      const olderCount = queue.length - sweetSpot.length;
+      const visible = (SHOW_FOLLOWUP_ARCHIVE || !sweetSpot.length) ? queue : sweetSpot.slice(0, 8);
+
+      if (countBadge) {
+        countBadge.textContent = `${sweetSpot.length} in 5–21d window · ${queue.length} total silent`;
+      }
+      if (archBtn) {
+        archBtn.style.display = olderCount > 0 ? "inline-flex" : "none";
+        archBtn.textContent = SHOW_FOLLOWUP_ARCHIVE
+          ? `Show Priority Window (${sweetSpot.length})`
+          : `Show All Silent + 21d Archive (${queue.length})`;
+      }
+      if (metaEl) {
+        metaEl.textContent = "Cold applications rarely break through after 5–7 days without a human nudge. Pick the highest-fit role below to find the Hiring Manager or Recruiter on LinkedIn, copy a tailored connect note, and log the touchpoint.";
+      }
+
+      listEl.innerHTML = visible.map(it => {
+        const urgentCls = it.urgency === "high" ? "mid" : (it.urgency === "medium" ? "blue" : "");
+        return `
+          <div class="card-surface" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;">
+            <div style="flex:1;min-width:220px;cursor:pointer;" onclick="openApp('${escapeAttr(it.slug)}');showAppSubtab('timeline');">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong style="font-size:13px;color:var(--text);">${escapeHtml(it.company)}</strong>
+                <span style="color:var(--text-secondary);font-size:12.5px;">— ${escapeHtml(it.role)}</span>
+                <span class="badge ${urgentCls} tnum">${Number(it.days_silent || 0)}d silent</span>
+                <span class="badge good tnum">${Number(it.fit_score || 0)}% Fit</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+              <a href="${escapeAttr(it.linkedin_hm_url || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search likely Hiring Managers on LinkedIn">${uiIcon("user", true)} Hiring Mgr</a>
+              <a href="${escapeAttr(it.linkedin_recruiter_url || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Search Technical Recruiters on LinkedIn">${uiIcon("search", true)} Recruiter</a>
+              <a href="${escapeAttr(it.linkedin_network_url || "#")}" target="_blank" rel="noopener noreferrer" class="doc-link-pill" title="Find 1st & 2nd degree connections at company">${uiIcon("sparkles", true)} Network</a>
+              <button type="button" class="chip" onclick="copyFollowupNoteFromQueue('${escapeAttr(it.slug)}')">${uiIcon("copy", true)} <span>Copy Note</span></button>
+              <button type="button" class="chip" onclick="openFollowupEmailFromQueue('${escapeAttr(it.slug)}')">${uiIcon("mail", true)} <span>Email</span></button>
+              <button type="button" class="chip active" onclick="logOutreachFromQueue('${escapeAttr(it.slug)}', this)">${uiIcon("check", true)} <span>Log Sent</span></button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function copyFollowupNoteFromQueue(slug) {
+      const item = (STATE.followup_queue || []).find(it => it.slug === slug);
+      if (!item || !item.linkedin_connect_note) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(item.linkedin_connect_note);
+      }
+      notify(`Copied LinkedIn note for ${item.company} (${item.linkedin_connect_chars} chars)!`);
+    }
+
+    async function openFollowupEmailFromQueue(slug) {
+      await openApp(slug);
+      showAppSubtab("timeline");
+      openEmailModal("followup");
+    }
+
+    async function logOutreachFromQueue(slug, btnEl = null) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await apiFetch(`/api/app/${encodeURIComponent(slug)}/outreach/log`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channel: "linkedin_connect", note: "Logged LinkedIn Hiring Manager outreach from Follow-Up Queue." })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await loadState(true);
+          notify("Logged outreach touchpoint and updated follow-up queue!");
+        } else {
+          alert(data.error || "Could not log outreach");
+        }
+      } catch (e) {
+        alert("Outreach log error: " + e.message);
+      } finally {
+        if (btnEl && btnEl.isConnected) btnEl.disabled = false;
+      }
+    }
+
     function openEmailModal(kind = "update") {
       if (!CURRENT_APP_DATA) return;
       const meta = CURRENT_APP_DATA.meta || {};
@@ -7676,6 +7904,9 @@
       if (kind === "interview_reply" && ia.draft_reply) {
         draft = ia.draft_reply;
         document.getElementById("emailModalTitle").textContent = `Reply to Interview Invite — ${meta.company}`;
+      } else if (kind === "followup" && CURRENT_APP_DATA.outreach_kit && CURRENT_APP_DATA.outreach_kit.followup_email) {
+        draft = CURRENT_APP_DATA.outreach_kit.followup_email;
+        document.getElementById("emailModalTitle").textContent = `Follow-Up Email — ${meta.company}`;
       } else {
         document.getElementById("emailModalTitle").textContent = `Send / Draft Updated V3 Resume Email — ${meta.company}`;
       }
@@ -8059,10 +8290,91 @@
         }
 
         renderTimeline(data.timeline || []);
+        renderAppOutreachKit(data.outreach_kit || null);
         showView("app");
       } catch (err) {
         notify("Could not open application workspace: " + (err && err.message ? err.message : err));
         console.error("openApp error:", err);
+      }
+    }
+
+    function renderAppOutreachKit(kit) {
+      const card = document.getElementById("appOutreachKitCard");
+      if (!card || !kit) {
+        if (card) card.style.display = "none";
+        return;
+      }
+      card.style.display = "flex";
+      const badge = document.getElementById("outreachStageBadge");
+      if (badge) {
+        const st = kit.followup_stage || "day0";
+        badge.className = st === "recent" ? "badge good" : (st === "day7" ? "badge mid" : (st === "day14" ? "badge blue" : "badge blue"));
+        badge.textContent = kit.stage_label || "Outreach Ready";
+      }
+      const hm = document.getElementById("outreachHmLink");
+      const rec = document.getElementById("outreachRecruiterLink");
+      const net = document.getElementById("outreachNetworkLink");
+      if (hm) hm.href = getSafeHttpUrl(kit.linkedin_hm_url) || "https://www.linkedin.com/";
+      if (rec) rec.href = getSafeHttpUrl(kit.linkedin_recruiter_url) || "https://www.linkedin.com/";
+      if (net) net.href = getSafeHttpUrl(kit.linkedin_network_url) || "https://www.linkedin.com/";
+      const cnEl = document.getElementById("outreachConnectNote");
+      if (cnEl) cnEl.value = kit.linkedin_connect_note || "";
+      const dmEl = document.getElementById("outreachInmailText");
+      if (dmEl) dmEl.value = kit.linkedin_inmail || "";
+      updateOutreachCharCount();
+    }
+
+    function updateOutreachCharCount() {
+      const ta = document.getElementById("outreachConnectNote");
+      const el = document.getElementById("outreachNoteChars");
+      if (!ta || !el) return;
+      const len = (ta.value || "").length;
+      el.textContent = `${len} / 300 chars`;
+      el.className = len > 300 ? "badge danger tnum" : "badge good tnum";
+    }
+
+    function copyAppOutreachNote() {
+      const ta = document.getElementById("outreachConnectNote");
+      const txt = (ta && ta.value) || "";
+      if (!txt) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt);
+      }
+      notify(`Copied LinkedIn connect note (${txt.length} chars)!`);
+    }
+
+    function copyAppOutreachInmail() {
+      const ta = document.getElementById("outreachInmailText");
+      const txt = (ta && ta.value) || "";
+      if (!txt) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt);
+      }
+      notify("Copied direct InMail / DM draft!");
+    }
+
+    async function logAppOutreach(channel = "linkedin_connect") {
+      if (!CURRENT_SLUG) return;
+      const noteEl = channel === "linkedin_dm"
+        ? document.getElementById("outreachInmailText")
+        : document.getElementById("outreachConnectNote");
+      const noteTxt = ((noteEl && noteEl.value) || "").trim().substring(0, 280);
+      try {
+        const res = await apiFetch(`/api/app/${encodeURIComponent(CURRENT_SLUG)}/outreach/log`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channel, note: noteTxt })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await loadState(true);
+          await openApp(CURRENT_SLUG);
+          notify("Outreach touchpoint logged to timeline!");
+        } else {
+          alert(data.error || "Failed to log outreach");
+        }
+      } catch (e) {
+        alert("Failed to log outreach: " + e.message);
       }
     }
 

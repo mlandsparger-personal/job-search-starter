@@ -38,7 +38,10 @@ from apply_helper import generate_autofill_snippet  # noqa: E402
 from build_docs import build_application_docs, build_single_markdown, get_candidate_file_prefix  # noqa: E402
 from email_sender import (  # noqa: E402
     build_gmail_web_compose_url,
+    build_hiring_manager_outreach_kit,
     get_default_update_email,
+    get_followup_queue,
+    log_outreach_touchpoint,
     send_or_draft_application_email,
 )
 from gdrive_sync import (  # noqa: E402
@@ -1042,6 +1045,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "lite": lite,
                 "tracker": tracker,
+                "followup_queue": get_followup_queue(tracker.get("applications", [])),
                 "profile": profile,
                 "sync_state": sync_state,
                 "slack_config": slack_cfg,
@@ -1216,6 +1220,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 default_email.get("subject", ""),
                 default_email.get("body", ""),
             )
+            outreach_kit = build_hiring_manager_outreach_kit(slug, app_rec=meta, timeline_events=timeline)
             self._send_json(
                 {
                     "ok": True,
@@ -1232,6 +1237,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "analysis": read_opt("analysis.md"),
                     "qa_responses": read_opt("qa-responses.md"),
                     "default_update_email": default_email,
+                    "outreach_kit": outreach_kit,
                     "autofill": autofill,
                 }
             )
@@ -1724,6 +1730,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
 
                 res = tailor_application_materials(slug, fetch_url=fetch_url, use_ai=True, force_track=force_track)
+                self._send_json(res, status=200 if res.get("ok") else 404)
+                return
+
+            if path.startswith("/api/app/") and path.endswith("/outreach/log"):
+                slug = path.split("/api/app/", 1)[1].rsplit("/outreach/log", 1)[0].strip("/")
+                res = log_outreach_touchpoint(
+                    slug=slug,
+                    channel=body.get("channel", "linkedin_connect"),
+                    recipient=body.get("recipient", ""),
+                    note=body.get("note", ""),
+                )
                 self._send_json(res, status=200 if res.get("ok") else 404)
                 return
 

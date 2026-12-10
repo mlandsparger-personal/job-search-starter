@@ -1009,8 +1009,52 @@ def _load_raw_discovered_cache() -> dict:
     return load_cached_discovered_jobs()
 
 
-def _compute_priority_score(skill_fit: int, passion_fit: int, feedback_state: str) -> int:
-    bonus = 8 if feedback_state == "like" else 0
+def _compute_job_age_hours(
+    posted_at: str,
+    updated_at: str = "",
+    now_utc: Optional[datetime.datetime] = None,
+) -> Optional[float]:
+    """Compute approximate age in hours from ISO date/datetime metadata."""
+    ref_utc = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    if ref_utc.tzinfo is None:
+        ref_utc = ref_utc.replace(tzinfo=datetime.timezone.utc)
+    for raw in (posted_at, updated_at):
+        val = str(raw or "").strip()
+        if not val:
+            continue
+        if len(val) == 10 and re.match(r"^\d{4}-\d{2}-\d{2}$", val):
+            try:
+                d = datetime.date.fromisoformat(val)
+                days_diff = max(0, (ref_utc.date() - d).days)
+                return float(days_diff * 24 + 12)
+            except Exception:
+                continue
+        try:
+            iso = val.replace("Z", "+00:00")
+            dt = datetime.datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            else:
+                dt = dt.astimezone(datetime.timezone.utc)
+            return max(0.0, (ref_utc - dt).total_seconds() / 3600.0)
+        except Exception:
+            if len(val) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", val):
+                try:
+                    d = datetime.date.fromisoformat(val[:10])
+                    days_diff = max(0, (ref_utc.date() - d).days)
+                    return float(days_diff * 24 + 12)
+                except Exception:
+                    continue
+    return None
+
+
+def _compute_priority_score(
+    skill_fit: int,
+    passion_fit: int,
+    feedback_state: str,
+    is_fresh_48h: bool = False,
+) -> int:
+    bonus = (8 if feedback_state == "like" else 0) + (5 if is_fresh_48h else 0)
     return int(round(min(100, max(0, 0.55 * skill_fit + 0.45 * passion_fit + bonus))))
 
 
@@ -1370,10 +1414,15 @@ def _resync_discovered_cache_with_feedback(fb: dict) -> dict:
         j["preference_penalty"] = rule_eval["penalty"]
         j["preference_note"] = rule_eval["matched_rules"][0] if rule_eval["matched_rules"] else ""
         if "skill_fit" in j and "passion_fit" in j:
+            age_hrs = _compute_job_age_hours(str(j.get("posted_at") or ""), str(j.get("updated_at") or ""))
+            is_fresh = age_hrs is not None and age_hrs <= 48.0
+            j["age_hours"] = round(age_hrs, 1) if age_hrs is not None else None
+            j["is_fresh_48h"] = is_fresh
             base_prio = _compute_priority_score(
                 int(j.get("skill_fit") or 0),
                 int(j.get("passion_fit") or 0),
                 fb_state,
+                is_fresh_48h=is_fresh,
             )
             j["priority_score"] = max(0, base_prio - int(rule_eval["penalty"]))
         updated_jobs.append(j)
@@ -3660,12 +3709,16 @@ def agent_score_two_axis(
 
         passion_fit = int(round(max(0.0, min(100.0, passion_raw))))
 
-        # 7. Priority Score (0-100) + Learned Preference Rule Evaluation
+        # 7. Priority Score (0-100) + Learned Preference Rule Evaluation + 48h Freshness Boost
         rule_eval = _evaluate_preference_rules(company, role, domain_id, pref_rules)
         if rule_eval["hide"]:
             continue
         feedback_state = "like" if jid in liked_map else ""
-        base_priority = _compute_priority_score(skill_fit, passion_fit, feedback_state)
+        posted_val = str(job.get("posted_at") or job.get("updated_at") or "")
+        updated_at = str(job.get("updated_at") or posted_val)
+        age_hours = _compute_job_age_hours(posted_val, updated_at)
+        is_fresh_48h = age_hours is not None and age_hours <= 48.0
+        base_priority = _compute_priority_score(skill_fit, passion_fit, feedback_state, is_fresh_48h=is_fresh_48h)
         pref_penalty = int(rule_eval["penalty"] or 0)
         priority_score = max(0, base_priority - pref_penalty)
         pref_note = rule_eval["matched_rules"][0] if rule_eval["matched_rules"] else ""
@@ -3678,7 +3731,6 @@ def agent_score_two_axis(
         )
 
         track_label = TRACK_LABELS.get(best_track, best_track)
-        updated_at = job.get("updated_at") or job.get("posted_at") or ""
 
         scored = {
             "id": jid,
@@ -3697,8 +3749,10 @@ def agent_score_two_axis(
             "track_label": track_label,
             "matched_keywords": list(fit.get("matched_keywords") or [])[:10],
             "missing_keywords": list(fit.get("missing_keywords") or [])[:6],
-            "posted_at": job.get("posted_at") or updated_at,
+            "posted_at": posted_val,
             "updated_at": updated_at,
+            "age_hours": round(age_hours, 1) if age_hours is not None else None,
+            "is_fresh_48h": is_fresh_48h,
             "already_tracked": already_tracked,
             "skill_fit": skill_fit,
             "passion_fit": passion_fit,

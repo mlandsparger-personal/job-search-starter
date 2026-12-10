@@ -2978,6 +2978,163 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             self.assertFalse(any("OpenCloud" in j["company"] for j in fetched))
             self.assertEqual(len(pairs), len(set(pairs)))
 
+    def test_hiring_manager_outreach_kit_followup_queue_and_logging(self) -> None:
+        import email_sender
+        import job_manager
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apps_dir = root / "applications"
+            tracker_dir = root / "tracker"
+            master_dir = root / "master"
+            apps_dir.mkdir(parents=True)
+            tracker_dir.mkdir(parents=True)
+            master_dir.mkdir(parents=True)
+
+            profile_path = master_dir / "profile.json"
+            profile_path.write_text(
+                json.dumps({
+                    "candidate": {
+                        "name": "Jordan Taylor",
+                        "email": "jordan.taylor@example.org",
+                        "location": "Denver, CO (Remote)",
+                        "linkedin": "https://www.linkedin.com/in/jordantaylor",
+                    }
+                }),
+                encoding="utf-8",
+            )
+
+            app_sweet = {
+                "slug": "acme-edtech-solutions-lead",
+                "company": "Acme EdTech",
+                "role": "Solutions Integration Lead",
+                "status": "Applied",
+                "applied_date": "2026-12-01",
+                "fit_score": 92,
+                "resume_track": "edtech-integration-resume",
+                "matched_keywords": ["OneRoster", "REST API", "SSO", "Kubernetes"],
+            }
+            app_fresh = {
+                "slug": "freshco-qa-lead",
+                "company": "FreshCo",
+                "role": "Quality Engineering Lead",
+                "status": "Applied",
+                "applied_date": "2026-12-09",
+                "fit_score": 95,
+                "resume_track": "qa-release-leadership-resume",
+                "matched_keywords": ["Playwright", "CI/CD"],
+            }
+            app_rejected = {
+                "slug": "oldco-sre",
+                "company": "OldCo",
+                "role": "Staff SRE",
+                "status": "Rejected",
+                "applied_date": "2026-11-20",
+                "fit_score": 88,
+                "resume_track": "sre-cloudops-resume",
+            }
+            (apps_dir / app_sweet["slug"]).mkdir(parents=True)
+            (apps_dir / app_fresh["slug"]).mkdir(parents=True)
+            (apps_dir / app_rejected["slug"]).mkdir(parents=True)
+            tracker_path = tracker_dir / "applications.json"
+            tracker_path.write_text(json.dumps({"applications": [app_sweet, app_fresh, app_rejected]}), encoding="utf-8")
+
+            ref_day = datetime.date(2026, 12, 10)
+            with (
+                mock.patch.object(email_sender, "APPS_DIR", apps_dir),
+                mock.patch.object(job_manager, "APPS_DIR", apps_dir),
+                mock.patch.object(job_manager, "TRACKER_JSON_PATH", tracker_path),
+                mock.patch.object(job_manager, "TRACKER_CSV_PATH", tracker_dir / "tracker.csv"),
+                mock.patch.object(job_manager, "PROFILE_PATH", profile_path),
+                mock.patch.object(email_sender, "load_profile", side_effect=lambda: json.loads(profile_path.read_text(encoding="utf-8"))),
+                mock.patch.object(email_sender, "load_timeline", side_effect=job_manager.load_timeline),
+                mock.patch.object(email_sender, "add_timeline_event", side_effect=job_manager.add_timeline_event),
+                mock.patch.object(email_sender, "load_tracker", side_effect=job_manager.load_tracker),
+                mock.patch.object(email_sender, "save_tracker", side_effect=job_manager.save_tracker),
+            ):
+                kit = email_sender.build_hiring_manager_outreach_kit(app_sweet["slug"], app_rec=app_sweet, today=ref_day)
+                self.assertEqual(kit["days_silent"], 9)
+                self.assertTrue(kit["needs_followup"])
+                self.assertTrue(kit["is_sweet_spot"])
+                self.assertLessEqual(len(kit["linkedin_connect_note"]), 295)
+                self.assertIn("linkedin.com/search/results/people/", kit["linkedin_hm_url"])
+                self.assertIn("Head+of+Implementation", kit["linkedin_hm_url"])
+                self.assertIn("Technical+Recruiter", kit["linkedin_recruiter_url"])
+                self.assertIn("mail.google.com/mail/", kit["followup_email"]["gmail_compose_url"])
+                combined_drafts = " ".join([
+                    kit["linkedin_connect_note"],
+                    kit["linkedin_inmail"],
+                    kit["followup_email"]["body"],
+                ])
+                self.assertNotIn("20+ yrs", combined_drafts)
+                self.assertNotIn("80%", combined_drafts)
+
+                q = email_sender.get_followup_queue([app_sweet, app_fresh, app_rejected], min_days=5, today=ref_day)
+                self.assertEqual([item["slug"] for item in q], [app_sweet["slug"]])
+
+                # Logging a LinkedIn outreach clears the sweet-spot item from queue immediately
+                log_res = email_sender.log_outreach_touchpoint(
+                    app_sweet["slug"],
+                    channel="linkedin_connect",
+                    recipient="Hiring Manager",
+                    note="Sent connection request",
+                )
+                self.assertTrue(log_res["ok"])
+                updated_apps = job_manager.load_tracker()["applications"]
+                q_after = email_sender.get_followup_queue(updated_apps, min_days=5, today=ref_day)
+                self.assertEqual(q_after, [])
+
+    def test_resume_tailor_strips_legacy_edu_years_and_adds_selected_impact(self) -> None:
+        base_md = (
+            "# Jordan Taylor\n\n"
+            "**Staff CloudOps Engineer**\n"
+            "Denver, CO · jordan.taylor@example.org\n\n"
+            "## Professional Summary\n\n"
+            "Experienced quality and implementation leader.\n\n"
+            "## Core Competencies\n\n"
+            "- **Quality Assurance:** Selenium, Playwright, Release Gatekeeping\n\n"
+            "## Professional Experience\n\n"
+            "### Lead QA Engineer | Apex Cloud – Remote\n"
+            "2021 – 2024\n"
+            "- Automated end-to-end regression suites cutting manual testing effort by 80%.\n"
+            "- Built CI/CD release quality gates across multi-cloud pipelines.\n\n"
+            "## Education & Certifications\n\n"
+            "- **B.S. Computer Science** – State University (1998)\n"
+        )
+        res = tailor_resume_and_cover_letter(
+            company="BrightPeak Systems",
+            role="Quality Engineering Manager",
+            jd_text="Own QA release gates, Playwright automation suites, and CI/CD quality strategy across engineering teams.",
+            selected_track="qa-release-leadership-resume",
+            base_resume_md=base_md,
+            master_resume_md=base_md,
+            use_ai=False,
+        )
+        tailored_md = res["resume_md"]
+        self.assertIn("## Selected Quality Engineering Impact", tailored_md)
+        self.assertNotIn("(1998)", tailored_md)
+        self.assertIn("2021 – 2024", tailored_md)
+        self.assertLess(
+            tailored_md.index("## Selected Quality Engineering Impact"),
+            tailored_md.index("## Professional Experience"),
+        )
+
+    def test_passion_scout_freshness_48h_computation_and_priority_boost(self) -> None:
+        ref_utc = datetime.datetime(2026, 12, 10, 18, 0, 0, tzinfo=datetime.timezone.utc)
+        self.assertLessEqual(passion_scout._compute_job_age_hours("2026-12-10", now_utc=ref_utc), 24.0)
+        self.assertLessEqual(passion_scout._compute_job_age_hours("2026-12-09", now_utc=ref_utc), 48.0)
+        self.assertGreater(passion_scout._compute_job_age_hours("2026-12-04", now_utc=ref_utc), 48.0)
+        self.assertAlmostEqual(
+            passion_scout._compute_job_age_hours("2026-12-10T10:00:00Z", now_utc=ref_utc),
+            8.0,
+            places=1,
+        )
+
+        base = passion_scout._compute_priority_score(80, 60, "")
+        boosted = passion_scout._compute_priority_score(80, 60, "", is_fresh_48h=True)
+        self.assertEqual(boosted - base, 5)
+        self.assertEqual(passion_scout._compute_priority_score(100, 100, "like", is_fresh_48h=True), 100)
+
 
 if __name__ == "__main__":
     unittest.main()

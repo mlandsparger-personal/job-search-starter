@@ -14,7 +14,9 @@ Supports:
 from __future__ import annotations
 
 import base64
+import datetime
 import json
+import re
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -26,6 +28,7 @@ from job_manager import (
     APPS_DIR,
     add_timeline_event,
     load_application_record,
+    load_timeline,
     load_tracker,
     now_iso,
     save_tracker,
@@ -273,4 +276,295 @@ def send_or_draft_application_email(
             "scripts/GoogleDriveBridge.gs (v3) in script.google.com to enable automatic PDF attachment sending!"
         ),
         "gmail_compose_url": compose_url,
+    }
+
+
+def _detect_outreach_events(events: List[dict]) -> List[dict]:
+    """Return timeline events representing outbound human outreach / follow-ups."""
+    out: List[dict] = []
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        ev_type = str(ev.get("type") or "").lower()
+        cat = str(ev.get("category") or "").lower()
+        title = str(ev.get("title") or "").lower()
+        if (
+            ev_type in ("outreach", "email_sent", "followup")
+            or cat == "outreach"
+            or title.startswith("sent ")
+            or "follow-up" in title
+            or "linkedin outreach" in title
+            or "update email" in title
+        ):
+            out.append(ev)
+    return out
+
+
+def _track_hiring_manager_query(company: str, role: str, resume_track: str) -> str:
+    """Return a targeted LinkedIn People Search URL for the likely Hiring Manager."""
+    clean_co = str(company or "").replace('"', "").strip()
+    role_low = str(role or "").lower()
+    tr_low = str(resume_track or "").lower()
+
+    if any(k in role_low for k in ("implementation", "solutions", "onboarding", "integrations", "customer success", "partner")) or "edtech" in tr_low:
+        titles_q = '("Head of Implementation" OR "Director of Solutions" OR "Solutions Engineering Manager" OR "Customer Onboarding")'
+    elif any(k in role_low for k in ("qa", "quality", "test", "release engineering")) or "qa-release" in tr_low:
+        titles_q = '("QA Manager" OR "Quality Engineering Manager" OR "Director of Quality" OR "VP Engineering")'
+    elif "director-of-tech" in tr_low or ("director" in role_low and "it" in role_low):
+        titles_q = '("CTO" OR "VP of Technology" OR "VP Engineering" OR "Head of IT")'
+    else:
+        titles_q = '("SRE Manager" OR "Director of Infrastructure" OR "Platform Engineering Manager" OR "VP Infrastructure")'
+
+    kw = f'"{clean_co}" {titles_q}' if clean_co else titles_q
+    return "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode({"keywords": kw})
+
+
+def _truncate_linkedin_note(text: str, limit: int = 295) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= limit:
+        return clean
+    clipped = clean[: limit - 3].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{clipped}..."
+
+
+def build_hiring_manager_outreach_kit(
+    slug: str,
+    app_rec: Optional[dict] = None,
+    timeline_events: Optional[List[dict]] = None,
+    today: Optional[datetime.date] = None,
+) -> dict:
+    """
+    Build targeted LinkedIn Hiring Manager / Recruiter / Network search links,
+    follow-up timing state, a <=295-char LinkedIn connect note, a concise InMail DM,
+    and a punchy follow-up email grounded strictly in profile & application metadata.
+    """
+    rec = app_rec if isinstance(app_rec, dict) else load_application_record(slug)
+    events = timeline_events if isinstance(timeline_events, list) else load_timeline(slug)
+    cur_day = today or datetime.date.today()
+
+    company = str(rec.get("company") or slug).strip()
+    role = str(rec.get("role") or "Role").strip()
+    status_low = str(rec.get("status") or "").strip().lower()
+    resume_track = str(rec.get("resume_track") or "").strip()
+    applied_date = str(rec.get("applied_date") or "").strip()
+    fit_score = int(rec.get("fit_score") or 0)
+    matched_kws = [str(k).strip() for k in (rec.get("matched_keywords") or [])[:4] if str(k).strip()]
+
+    days_silent: Optional[int] = None
+    if len(applied_date) == 10:
+        try:
+            days_silent = max(0, (cur_day - datetime.date.fromisoformat(applied_date)).days)
+        except Exception:
+            days_silent = None
+
+    outreach_evs = _detect_outreach_events(events)
+    followup_count = len(outreach_evs)
+    last_outreach_date = ""
+    days_since_outreach: Optional[int] = None
+    for ev in outreach_evs:
+        ts = str(ev.get("timestamp") or "")[:10]
+        if len(ts) == 10 and ts > last_outreach_date:
+            last_outreach_date = ts
+    if last_outreach_date:
+        try:
+            days_since_outreach = max(0, (cur_day - datetime.date.fromisoformat(last_outreach_date)).days)
+        except Exception:
+            days_since_outreach = None
+
+    needs_followup = False
+    urgency = "none"
+    if status_low != "applied":
+        followup_stage = "inactive"
+        stage_label = f"Status: {rec.get('status') or 'Active'}"
+    elif followup_count >= 2 or (days_since_outreach is not None and days_since_outreach < 5):
+        followup_stage = "recent"
+        stage_label = f"Outreach logged ({last_outreach_date or 'recently'})"
+    elif days_silent is None or days_silent < 5:
+        followup_stage = "day0"
+        stage_label = "Day 0–4: Best window to message Hiring Manager"
+    elif days_silent < 14:
+        followup_stage = "day7"
+        needs_followup = True
+        urgency = "high"
+        stage_label = f"{days_silent}d silent — Send 1st Follow-Up"
+    else:
+        followup_stage = "day14"
+        needs_followup = True
+        urgency = "medium" if days_silent <= 21 else "low"
+        stage_label = f"{days_silent}d silent — Final Bump"
+
+    clean_co = company.replace('"', "").strip()
+    linkedin_hm_url = _track_hiring_manager_query(company, role, resume_track)
+    recruiter_kw = f'"{clean_co}" ("Technical Recruiter" OR "Talent Acquisition" OR "Recruiting")' if clean_co else '("Technical Recruiter" OR "Talent Acquisition")'
+    linkedin_recruiter_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode({"keywords": recruiter_kw})
+    network_kw = f'"{clean_co}"' if clean_co else role
+    linkedin_network_url = "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
+        {"keywords": network_kw, "network": '["F","S"]'}
+    )
+
+    cand_name, _, signature = _format_candidate_signature()
+    kw_short = ", ".join(matched_kws[:2]) if matched_kws else "systems architecture & delivery"
+    track_low = f"{resume_track} {role}".lower()
+    if any(k in track_low for k in ("qa", "quality", "test", "release")):
+        track_focus = "quality engineering, test automation, and release reliability"
+    elif any(k in track_low for k in ("impl", "integrat", "solution", "edtech", "customer", "forward")):
+        track_focus = "customer implementations, API integrations, and production reliability"
+    elif any(k in track_low for k in ("director", "head", "vp")):
+        track_focus = "technical leadership, platform operations, and cross-functional delivery"
+    else:
+        track_focus = "cloud operations, production reliability, and scalable automation"
+
+    if followup_stage in ("day7", "day14"):
+        raw_note = (
+            f"Hi — I applied for the {role} role at {company} and wanted to connect. "
+            f"My experience in {kw_short} aligns closely with the team's goals—would value a quick chat."
+        )
+        if len(raw_note) > 295:
+            raw_note = f"Hi — I applied for {role} at {company}. Experience in {kw_short}—would love to connect."
+    else:
+        raw_note = (
+            f"Hi — I just applied for the {role} role at {company}. "
+            f"My background in {kw_short} maps closely to the role—would love to connect."
+        )
+        if len(raw_note) > 295:
+            raw_note = f"Hi — just applied for {role} at {company}. Background in {kw_short}—would love to connect."
+    linkedin_connect_note = _truncate_linkedin_note(raw_note, 295)
+
+    kw_phrase = ", ".join(matched_kws[:4]) if matched_kws else track_focus
+    linkedin_inmail = (
+        f"Hi [Name],\n\n"
+        f"I recently applied for the {role} opening at {company} and wanted to reach out directly. "
+        f"My background focuses on {track_focus}, with hands-on work spanning {kw_phrase} and cross-team delivery.\n\n"
+        f"If you are hiring or advising on the search, I would welcome 10 minutes to share how my background fits what {company} needs.\n\n"
+        f"Best,\n{cand_name}"
+    )
+
+    fu_subject = f"Following up: {role} — {cand_name} ({company})"
+    fu_body = (
+        f"Hi [Hiring Manager / Recruiting Team],\n\n"
+        f"I applied for the {role} role at {company}"
+        + (f" on {applied_date}" if applied_date else "")
+        + f" and wanted to follow up briefly given how closely the role aligns with my experience in {kw_phrase}.\n\n"
+        f"With a strong focus on {track_focus}, I have consistently bridged technical execution, "
+        f"reliable automation, and stakeholder delivery in fast-moving environments.\n\n"
+        f"I would love to connect for a brief introductory conversation if the team is actively reviewing candidates.\n\n"
+        f"Best regards,\n{signature}"
+    )
+    fu_gmail_url = build_gmail_web_compose_url("", fu_subject, fu_body)
+
+    return {
+        "slug": slug,
+        "company": company,
+        "role": role,
+        "status": rec.get("status") or "",
+        "applied_date": applied_date,
+        "fit_score": fit_score,
+        "resume_track": resume_track,
+        "days_silent": days_silent,
+        "followup_count": followup_count,
+        "last_outreach_date": last_outreach_date,
+        "days_since_outreach": days_since_outreach,
+        "followup_stage": followup_stage,
+        "needs_followup": needs_followup,
+        "urgency": urgency,
+        "stage_label": stage_label,
+        "is_sweet_spot": days_silent is not None and 5 <= days_silent <= 21,
+        "linkedin_hm_url": linkedin_hm_url,
+        "linkedin_recruiter_url": linkedin_recruiter_url,
+        "linkedin_network_url": linkedin_network_url,
+        "linkedin_connect_note": linkedin_connect_note,
+        "linkedin_connect_chars": len(linkedin_connect_note),
+        "linkedin_inmail": linkedin_inmail,
+        "followup_email": {
+            "to": "",
+            "subject": fu_subject,
+            "body": fu_body,
+            "gmail_compose_url": fu_gmail_url,
+        },
+    }
+
+
+def get_followup_queue(
+    apps: Optional[List[dict]] = None,
+    min_days: int = 5,
+    today: Optional[datetime.date] = None,
+) -> List[dict]:
+    """Return prioritized Applied applications needing human outreach / follow-up."""
+    app_list = apps if isinstance(apps, list) else (load_tracker().get("applications") or [])
+    cur_day = today or datetime.date.today()
+    queue: List[dict] = []
+    for a in app_list:
+        if str(a.get("status") or "").strip().lower() != "applied":
+            continue
+        slug = str(a.get("slug") or "").strip()
+        if not slug:
+            continue
+        kit = build_hiring_manager_outreach_kit(slug, app_rec=a, today=cur_day)
+        ds = kit.get("days_silent")
+        if ds is None or ds < min_days or not kit.get("needs_followup"):
+            continue
+        queue.append(kit)
+
+    queue.sort(
+        key=lambda item: (
+            0 if 5 <= int(item.get("days_silent") or 0) <= 21 else 1,
+            -int(item.get("fit_score") or 0),
+            int(item.get("days_silent") or 0),
+        )
+    )
+    return queue
+
+
+def log_outreach_touchpoint(
+    slug: str,
+    channel: str = "linkedin_connect",
+    recipient: str = "",
+    note: str = "",
+) -> dict:
+    """Log an outbound outreach touchpoint (LinkedIn DM, connect note, referral, or follow-up email)."""
+    app_dir = APPS_DIR / slug
+    if not app_dir.exists():
+        return {"ok": False, "error": f"Application folder not found: {slug}"}
+
+    channel_labels = {
+        "linkedin_connect": "LinkedIn Connect Note",
+        "linkedin_dm": "LinkedIn Hiring Manager / Recruiter DM",
+        "email_followup": "Follow-Up Email",
+        "referral": "Warm Referral Message",
+    }
+    ch_key = str(channel or "linkedin_connect").strip().lower()
+    ch_label = channel_labels.get(ch_key, "Outreach Follow-Up")
+    rec_clean = str(recipient or "").strip()
+    title = f"Sent {ch_label}" + (f" to {rec_clean}" if rec_clean else "")
+    summary = str(note or "").strip() or f"Logged {ch_label} from Command Center outreach kit."
+
+    ev = add_timeline_event(
+        slug=slug,
+        event_type="outreach",
+        category="outreach",
+        title=title,
+        summary=summary,
+        sender="candidate",
+    )
+
+    outreach_info = {
+        "mode": "sent",
+        "channel": ch_key,
+        "recipient": rec_clean,
+        "timestamp": now_iso(),
+        "label": f"Sent {ch_label}" + (f" ({rec_clean})" if rec_clean else ""),
+    }
+    tracker = load_tracker()
+    for a in tracker.get("applications", []):
+        if a.get("slug") == slug:
+            a["outreach_status"] = outreach_info
+            a["last_activity_at"] = now_iso()
+            a.pop("pending_outreach", None)
+    save_tracker(tracker)
+
+    return {
+        "ok": True,
+        "event": ev,
+        "outreach_status": outreach_info,
+        "outreach_kit": build_hiring_manager_outreach_kit(slug),
     }
