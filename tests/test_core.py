@@ -2842,6 +2842,142 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             self.assertEqual(err_snap.get("status"), "error")
             self.assertIn("boom-test", err_snap.get("error", ""))
 
+    def test_gmail_alert_parsers_manager_ziprecruiter_linkedin_and_label_queries(self) -> None:
+        # 1. Indeed Manager digest with escaped HTML list items & "See matching results on Indeed" header
+        indeed_mgr_msg = {
+            "id": "ind-mgr-1",
+            "from": "Indeed <donotreply@jobalert.indeed.com>",
+            "subject": "Quality Engineering Manager at BrightVision Cloud and 4 more new jobs",
+            "date": "2026-12-09T17:50:00Z",
+            "body": (
+                "Indeed Job Alert\n"
+                "5 new Quality Engineering Manager jobs (Remote)\n\n"
+                "Jobs 1-5 of 5 new jobs\n"
+                "See matching results on Indeed: https://www.indeed.com/jobs?q=Quality+Engineering+Manager&l=Remote\n\n"
+                "Quality Engineering Manager\n"
+                "BrightVision Cloud - Remote\n"
+                "$140,000 - $175,000 a year\n"
+                '&lt;ul style="margin:0"&gt;&lt;li&gt;Own Playwright release assurance and QA mentoring.&lt;/li&gt;&lt;/ul&gt;\n'
+                "1 day ago\n"
+                "https://www.indeed.com/rc/clk/dl?jk=mgr001abcd&from=ja\n\n"
+                "Manager, Test Engineering (REMOTE)\n"
+                "Summit Sporting Co - Remote\n"
+                "$135,000 - $165,000 a year\n"
+                '&lt;ul&gt;&lt;li&gt;Lead software quality engineering automation.&lt;/li&gt;&lt;/ul&gt;\n'
+                "4 days ago\n"
+                "https://www.indeed.com/rc/clk/dl?jk=mgr002efgh&from=ja\n"
+            ),
+        }
+        mgr_leads = _parse_indeed_alert_email(indeed_mgr_msg)
+        self.assertEqual(len(mgr_leads), 2)
+        self.assertEqual(mgr_leads[0]["role"], "Quality Engineering Manager")
+        self.assertEqual(mgr_leads[0]["company"], "BrightVision Cloud")
+        self.assertEqual(mgr_leads[0]["url"], "https://www.indeed.com/viewjob?jk=mgr001abcd")
+        self.assertNotIn("&lt;", mgr_leads[0]["snippet"])
+        self.assertNotIn("<li", mgr_leads[0]["snippet"])
+        self.assertIn("Own Playwright release assurance", mgr_leads[0]["snippet"])
+        self.assertEqual(mgr_leads[1]["role"], "Manager, Test Engineering (REMOTE)")
+        self.assertEqual(mgr_leads[1]["company"], "Summit Sporting Co")
+
+        # 2. ZipRecruiter alert without bullet dividers and wide blank spacing + "View Details"
+        zr_nobullet_msg = {
+            "id": "zr-nobullet-1",
+            "from": "ZipRecruiter <alerts@ziprecruiter.com>",
+            "subject": "Jordan, Northstar Tech may want to hire you",
+            "date": "2026-12-09T15:39:00Z",
+            "body": (
+                "Hi Jordan,\n\n"
+                "Here are today's jobs recommended for you:\n\n"
+                "Principal Quality Engineering Lead (Remote) <https://www.ziprecruiter.com/ekm/AAA?auth_token=SECRET1>\n\n\n\n"
+                "Northstar Tech\n\n\n\n"
+                "$155K - $185K/yr\n\n\n\n"
+                "View Details <https://www.ziprecruiter.com/ekm/AAA?auth_token=SECRET1>\n"
+            ),
+        }
+        zr_leads = _parse_ziprecruiter_alert_email(zr_nobullet_msg)
+        self.assertEqual(len(zr_leads), 1)
+        self.assertEqual(zr_leads[0]["role"], "Principal Quality Engineering Lead (Remote)")
+        self.assertEqual(zr_leads[0]["company"], "Northstar Tech")
+        self.assertEqual(zr_leads[0]["salary_range"], "$155,000 - $185,000")
+        self.assertTrue(zr_leads[0]["is_remote_hint"])
+
+        # 3. LinkedIn jobs-noreply@linkedin.com: skip confirmations, parse recommendations cleanly
+        li_confirm_msg = {
+            "id": "li-conf-1",
+            "from": "LinkedIn <jobs-noreply@linkedin.com>",
+            "subject": "Jordan, your application was sent to OpenCloud",
+            "date": "2026-12-09T20:27:00Z",
+            "body": (
+                "Your application was sent to OpenCloud\n\n"
+                "Founding School Success Manager\nOpenCloud\nUnited States\n"
+                "View job: https://www.linkedin.com/comm/jobs/view/4499063731/\n\n"
+                "View similar jobs you may be interested in\n"
+                "Staff Site Reliability Engineer\nOtherCo\nRemote\n"
+                "View job: https://www.linkedin.com/comm/jobs/view/4496986722/\n"
+            ),
+        }
+        self.assertEqual(_parse_linkedin_alert_email(li_confirm_msg), [])
+
+        li_rec_msg = {
+            "id": "li-rec-1",
+            "from": "LinkedIn <jobs-noreply@linkedin.com>",
+            "subject": "Acme Platforms is hiring a Senior Technical Account Manager",
+            "date": "2026-12-09T20:43:00Z",
+            "body": (
+                "Expand your search\n\n"
+                "Recommendations based on your activity.\n\n"
+                "Senior Solutions Engineer\n"
+                "Acme Platforms\n"
+                "Remote (United States)\n"
+                "Apply with resume & profile\n"
+                "View job: https://www.linkedin.com/comm/jobs/view/4487838082/\n"
+            ),
+        }
+        li_rec_leads = _parse_linkedin_alert_email(li_rec_msg)
+        self.assertEqual(len(li_rec_leads), 1)
+        self.assertEqual(li_rec_leads[0]["role"], "Senior Solutions Engineer")
+        self.assertEqual(li_rec_leads[0]["company"], "Acme Platforms")
+        self.assertEqual(li_rec_leads[0]["location"], "Remote (United States)")
+
+        # 4. _fetch_gmail_job_alerts queries label:<configured_label>, parallel board queries, & deduplicates
+        queries_seen: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            master_dir = Path(td) / "master"
+            master_dir.mkdir(parents=True)
+            (master_dir / "profile.json").write_text(
+                json.dumps({
+                    "google_drive": {"apps_script_webhook_url": "https://script.google.com/macros/s/MOCK/exec"},
+                    "notifications": {"gmail_job_alerts_label": "Job-Alerts"},
+                }),
+                encoding="utf-8",
+            )
+
+            def _fake_bridge(params: dict, webhook_url: str = ""):
+                q = str(params.get("query") or "")
+                queries_seen.append(q)
+                return {"ok": True, "messages": [indeed_mgr_msg, zr_nobullet_msg, li_confirm_msg, li_rec_msg]}
+
+            env_clean = {k: v for k, v in os.environ.items() if k != "JOBSEARCH_DISABLE_GMAIL_ALERTS"}
+            with (
+                mock.patch.dict(os.environ, env_clean, clear=True),
+                mock.patch.object(job_discovery, "ROOT_DIR", Path(td)),
+                mock.patch("job_discovery.call_webhook_get", side_effect=_fake_bridge),
+                mock.patch("job_discovery._fetch_linkedin_job_detail", return_value="Remote US engineering role. $165,000."),
+                mock.patch("job_discovery.resolve_direct_ats_job", return_value=None),
+            ):
+                fetched = _fetch_gmail_job_alerts("", days=14)
+
+            self.assertTrue(any("label:Job-Alerts" in q for q in queries_seen))
+            self.assertTrue(any("from:jobalert.indeed.com" in q for q in queries_seen))
+            self.assertTrue(any("from:jobs-noreply@linkedin.com" in q for q in queries_seen))
+            pairs = [(j["company"], j["role"]) for j in fetched]
+            self.assertIn(("BrightVision Cloud", "Quality Engineering Manager"), pairs)
+            self.assertIn(("Summit Sporting Co", "Manager, Test Engineering (REMOTE)"), pairs)
+            self.assertIn(("Northstar Tech", "Principal Quality Engineering Lead (Remote)"), pairs)
+            self.assertIn(("Acme Platforms", "Senior Solutions Engineer"), pairs)
+            self.assertFalse(any("OpenCloud" in j["company"] for j in fetched))
+            self.assertEqual(len(pairs), len(set(pairs)))
+
 
 if __name__ == "__main__":
     unittest.main()

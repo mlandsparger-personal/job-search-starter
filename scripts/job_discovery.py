@@ -106,6 +106,7 @@ RELEVANCE_TERMS = [
     "qa ",
     "qa,",
     "test automation",
+    "test engineering",
     "release engineer",
     "release manager",
     "solutions engineer",
@@ -1139,6 +1140,11 @@ def _fetch_workingnomads_jobs(custom_query: str = "") -> List[dict]:
 
 _LINKEDIN_ALERT_BOILERPLATE = frozenset({
     "apply with resume & profile",
+    "apply now",
+    "expand your search",
+    "recommendations based on your activity.",
+    "recommendations based on your activity",
+    "your other saved jobs",
     "fast growing",
     "this company is actively hiring",
     "actively recruiting",
@@ -1149,14 +1155,41 @@ _LINKEDIN_ALERT_BOILERPLATE = frozenset({
     "new",
     "your profile matches this job",
     "top choice",
+    "top applicant",
 })
 
-_GMAIL_ALERT_SEARCH_QUERY = (
+_GMAIL_ALERT_NON_LINKEDIN_QUERY = (
+    "(from:jobalert.indeed.com OR from:alert@indeed.com "
+    "OR from:alerts@ziprecruiter.com OR from:alert@ziprecruiter.com OR from:phil@ziprecruiter.com "
+    "OR from:theladders.com) newer_than:{days}d"
+)
+
+_GMAIL_ALERT_LINKEDIN_QUERY = (
     "(from:jobalerts-noreply@linkedin.com OR from:jobs-listings@linkedin.com "
+    "OR from:jobs-noreply@linkedin.com) newer_than:{days}d"
+)
+
+_GMAIL_ALERT_SEARCH_QUERY = (
+    "(from:jobalerts-noreply@linkedin.com OR from:jobs-listings@linkedin.com OR from:jobs-noreply@linkedin.com "
     "OR from:jobalert.indeed.com OR from:alert@indeed.com "
     "OR from:alerts@ziprecruiter.com OR from:alert@ziprecruiter.com OR from:phil@ziprecruiter.com "
     "OR from:theladders.com) newer_than:{days}d"
 )
+
+
+def _get_gmail_job_alerts_label() -> str:
+    """Return configured Gmail job-alerts label name (defaults to `Job-Alerts`)."""
+    profile_path = ROOT_DIR / "master" / "profile.json"
+    raw = "Job-Alerts"
+    if profile_path.exists():
+        try:
+            prof = json.loads(profile_path.read_text(encoding="utf-8"))
+            notif = prof.get("notifications") or {}
+            gd = prof.get("google_drive") or {}
+            raw = str(notif.get("gmail_job_alerts_label") or gd.get("job_alerts_label") or "Job-Alerts").strip()
+        except Exception:
+            raw = "Job-Alerts"
+    return re.sub(r"[^A-Za-z0-9_/-]", "", raw) or "Job-Alerts"
 
 
 def _gmail_search_via_bridge(query: str, max_threads: int = 30) -> List[dict]:
@@ -1201,11 +1234,23 @@ def _normalize_gmail_salary(text: str) -> str:
 
 
 def _parse_linkedin_alert_email(msg: dict) -> List[dict]:
-    """Parse individual job cards from LinkedIn Job Alert (`jobalerts-noreply@linkedin.com`) emails."""
+    """Parse individual job cards from LinkedIn Job Alert (`jobalerts-noreply@linkedin.com` / `jobs-noreply@linkedin.com`) emails."""
     body = str(msg.get("body") or msg.get("snippet") or "").replace("\r", "")
     subj = str(msg.get("subject") or "").strip()
+    subj_low = subj.lower()
     date_str = str(msg.get("date") or "")[:10]
     if not body:
+        return []
+    body_head_low = body[:400].lstrip().lower()
+    if any(
+        tok in subj_low
+        for tok in (
+            "your application was sent",
+            "application was viewed",
+            "update on your application",
+            "thank you for applying",
+        )
+    ) or body_head_low.startswith("your application was sent"):
         return []
 
     matches = list(
@@ -1237,7 +1282,14 @@ def _parse_linkedin_alert_email(msg: dict) -> List[dict]:
                 continue
             if re.match(r"^hi\s+[a-z0-9 ,.!]+$", low) and len(ln) <= 40:
                 continue
-            if "is hiring for a " in low or "this is based on your alert" in low or "jobs matching your alert" in low:
+            if (
+                "is hiring for a " in low
+                or "this is based on your alert" in low
+                or "jobs matching your alert" in low
+                or "apply with resume" in low
+                or "view similar jobs" in low
+                or low.startswith("applied on ")
+            ):
                 continue
             if low in _LINKEDIN_ALERT_BOILERPLATE or re.match(r"^\d+\s+(?:school\s+alumni|connections?)", low):
                 continue
@@ -1302,34 +1354,66 @@ def _parse_indeed_alert_email(msg: dict) -> List[dict]:
     lines = [ln.strip() for ln in body.splitlines()]
     last_url_idx = -1
 
+    def _clean_indeed_line(raw_line: str) -> str:
+        txt = html.unescape(raw_line or "")
+        txt = re.sub(r"<[^>]+>", " ", txt)
+        return re.sub(r"\s+", " ", txt).strip()
+
+    skip_phrases = (
+        "unsubscribe",
+        "manage alert",
+        "manage your alert",
+        "manage email",
+        "manage preferences",
+        "manage subscriptions",
+        "manage notifications",
+        "edit alert",
+        "browse new jobs",
+        "see matching results on indeed",
+        "indeed job alert",
+        "privacy",
+        "terms",
+        "received this email",
+    )
+
     for idx, ln in enumerate(lines):
         m_url = url_re.search(ln)
         if not m_url:
             continue
         raw_u = m_url.group(0).rstrip(".,;)")
-        ctx_start = max(last_url_idx + 1, idx - 6)
+        ctx_start = max(last_url_idx + 1, idx - 8)
         last_url_idx = idx
-        ctx_before = [x for x in lines[ctx_start:idx] if x and not url_re.search(x) and not set(x) <= {"-", "_"}]
+        ctx_before = [
+            _clean_indeed_line(x)
+            for x in lines[ctx_start:idx]
+            if x and not url_re.search(x) and not set(x) <= {"-", "_"}
+        ]
+        ctx_before = [x for x in ctx_before if x]
         if not ctx_before:
             # Check inline format `Title - Company - Location <url>`
-            inline_text = re.sub(url_re, "", ln).strip(" <>|-")
+            inline_text = _clean_indeed_line(re.sub(url_re, "", ln)).strip(" <>|-")
             if inline_text:
                 ctx_before = [inline_text]
             else:
                 continue
 
         joined_ctx = " ".join(ctx_before).lower()
-        if any(skip in joined_ctx for skip in ("unsubscribe", "manage", "edit alert", "browse new jobs", "privacy", "terms", "received this email")):
+        if any(skip in joined_ctx for skip in skip_phrases):
             continue
 
-        inline_title = re.sub(url_re, "", ln).strip(" <>")
+        inline_title = _clean_indeed_line(re.sub(url_re, "", ln)).strip(" <>")
         if inline_title and inline_title not in ctx_before:
             ctx_before.append(inline_title)
 
         salary = ""
         cleaned_ctx: List[str] = []
         for item in ctx_before:
-            if "$" in item and any(k in item.lower() for k in ("a year", "/yr", "k", ",000")):
+            item_low = item.lower()
+            if re.match(r"^(?:\d+\+?\s+(?:day|hour|minute|week|month)s?\s+ago|just posted|today|posted today)$", item_low):
+                continue
+            if re.match(r"^(?:\d+\s+new\s+.+\s+jobs\b|jobs\s+\d+[-–]\d+\s+of\s+\d+\b)", item_low):
+                continue
+            if "$" in item and any(k in item_low for k in ("a year", "/yr", "k", ",000")):
                 if not salary:
                     salary = _normalize_gmail_salary(item)
                 continue
@@ -1404,23 +1488,35 @@ def _parse_ziprecruiter_alert_email(msg: dict) -> List[dict]:
     leads: List[dict] = []
     seen_pairs = set()
     link_re = re.compile(r"^(.+?)\s+<(https?://(?:www\.)?ziprecruiter\.com/[^\s<>]+)>\s*$")
+    skip_titles = {
+        "1-click apply",
+        "apply",
+        "view details",
+        "view job",
+        "learn more",
+        "see job",
+        "view all jobs",
+        "unsubscribe",
+        "manage notifications",
+    }
 
     for i, ln in enumerate(lines):
         m = link_re.match(ln)
         if not m:
             continue
         title = m.group(1).strip()
-        if not title or title.lower() in ("1-click apply", "apply", "view all jobs", "unsubscribe", "manage notifications"):
+        if not title or title.lower() in skip_titles:
             continue
 
         company = ""
-        loc = "Remote"
+        loc = "Remote (United States)" if ("remote" in title.lower() or "remote" in subj.lower()) else "United States"
         salary = ""
-        for j in range(i + 1, min(len(lines), i + 7)):
+        for j in range(i + 1, min(len(lines), i + 15)):
             nxt = lines[j]
             if not nxt:
                 continue
-            if link_re.match(nxt) or nxt.lower().startswith("1-click apply"):
+            nxt_low = nxt.lower()
+            if link_re.match(nxt) or nxt_low.startswith(("1-click apply", "view details")):
                 break
             if "•" in nxt or "·" in nxt:
                 parts = [p.strip() for p in re.split(r"[•·]", nxt) if p.strip()]
@@ -1434,8 +1530,18 @@ def _parse_ziprecruiter_alert_email(msg: dict) -> List[dict]:
                         else:
                             loc = ", ".join(geo_parts)
                 continue
-            if "$" in nxt and not salary:
-                salary = _normalize_gmail_salary(nxt)
+            if "$" in nxt:
+                if not salary:
+                    salary = _normalize_gmail_salary(nxt)
+                continue
+            if (
+                not company
+                and len(nxt) <= 90
+                and not any(tok in nxt_low for tok in ("$", "/hr", "/yr", "per hour", "a year", "http://", "https://"))
+                and not nxt_low.startswith(("hi ", "here are ", "while you're", "unsubscribe", "manage ", "view ", "1-click"))
+                and nxt_low not in ("remote", "hybrid", "on-site", "onsite", "full-time", "part-time", "contract", "new", "featured")
+            ):
+                company = _clean_company_name(nxt)
 
         if not company:
             continue
@@ -1558,14 +1664,42 @@ def _build_resolved_gmail_card(ld: dict, resolved: dict, id_prefix: str = "ga") 
 
 def _fetch_gmail_job_alerts(custom_query: str = "", days: int = 14) -> List[dict]:
     """
-    Scan Gmail via the Apps Script GET bridge for job alert digests across
-    LinkedIn, Indeed, ZipRecruiter, and TheLadders, enrich/verify eligibility,
-    and resolve leads straight to free Direct Employer ATS pages whenever possible.
+    Scan Gmail via the Apps Script GET bridge across your configured `Job-Alerts`
+    label plus LinkedIn, Indeed, ZipRecruiter, and TheLadders sender digests,
+    enrich/verify eligibility, and resolve leads straight to Direct Employer ATS pages.
     """
     if os.environ.get("JOBSEARCH_DISABLE_GMAIL_ALERTS") == "1":
         return []
 
-    messages = _gmail_search_via_bridge(_GMAIL_ALERT_SEARCH_QUERY.format(days=days), max_threads=30)
+    alerts_label = _get_gmail_job_alerts_label()
+    queries: List[str] = []
+    if alerts_label:
+        queries.append(f"label:{alerts_label} newer_than:{days}d")
+    queries.append(_GMAIL_ALERT_NON_LINKEDIN_QUERY.format(days=days))
+    queries.append(_GMAIL_ALERT_LINKEDIN_QUERY.format(days=days))
+
+    messages: List[dict] = []
+    seen_msg_keys = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(queries)) as pool:
+        futs = [pool.submit(_gmail_search_via_bridge, q, 25) for q in queries]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                batch = fut.result() or []
+            except Exception:
+                batch = []
+            for m in batch:
+                mid = str(m.get("id") or "").strip()
+                mk = mid or (
+                    str(m.get("from") or "").lower(),
+                    str(m.get("subject") or ""),
+                    str(m.get("date") or ""),
+                    str(m.get("body") or m.get("snippet") or "")[:120],
+                )
+                if mk in seen_msg_keys:
+                    continue
+                seen_msg_keys.add(mk)
+                messages.append(m)
+
     if not messages:
         return []
 
@@ -1618,7 +1752,7 @@ def _fetch_gmail_job_alerts(custom_query: str = "", days: int = 14) -> List[dict
         return []
 
     # Concurrently fetch full public JD for top LinkedIn alert cards lacking full JD
-    li_indices = [i for i, ld in enumerate(filtered_leads) if ld.get("linkedin_job_id")][:10]
+    li_indices = [i for i, ld in enumerate(filtered_leads) if ld.get("linkedin_job_id")][:15]
     if li_indices:
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
             futs = {
@@ -1635,7 +1769,7 @@ def _fetch_gmail_job_alerts(custom_query: str = "", days: int = 14) -> List[dict
                     filtered_leads[idx]["jd_text"] = full_jd
 
     # Concurrently upgrade Gmail alert leads straight to Free Direct Employer ATS URLs
-    probe_targets = filtered_leads[:20]
+    probe_targets = filtered_leads[:30]
     resolved_map: Dict[int, Optional[dict]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         def _resolve_idx(pair: Tuple[int, dict]) -> Tuple[int, Optional[dict]]:
