@@ -858,6 +858,23 @@ def run_deep_bug_review(
 
     used_ai = False
     review_md = "\n".join(sections).strip() + "\n"
+
+    # Token guard: only spend an AI call on bugs that are actionable (not triaged as transient)
+    # and whose Open set/occurrence counts changed since the last deep review.
+    state_path = BUGS_DIR / "deep_review_state.json"
+    actionable = [b for b in open_bugs[:6] if "`transient`" not in str(b.get("ai_triage") or "")]
+    fingerprint = "|".join(sorted(f"{b.get('id')}:{b.get('occurrences')}" for b in actionable))
+    last_fp = ""
+    try:
+        last_fp = str(json.loads(state_path.read_text(encoding="utf-8")).get("fingerprint") or "")
+    except Exception:
+        pass
+    if run_ai and (not actionable or fingerprint == last_fp):
+        run_ai = False
+        review_md += (
+            "\n_AI deep review skipped to conserve tokens "
+            "(only transient or already-reviewed bugs are open)._\n"
+        )
     if run_ai:
         import resume_tailor
 
@@ -904,6 +921,12 @@ def run_deep_bug_review(
                         if proc.returncode == 0 and out and not resume_tailor._ai_output_has_error(out):
                             review_md += "\n## Antigravity Deep Root-Cause & Fix Plan\n\n" + out + "\n"
                             used_ai = True
+                            try:
+                                state_path.write_text(
+                                    json.dumps({"fingerprint": fingerprint, "at": now_str}), encoding="utf-8"
+                                )
+                            except Exception:
+                                pass
                             break
                     except Exception as exc:
                         print(
