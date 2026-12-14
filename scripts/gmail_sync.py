@@ -540,6 +540,7 @@ Respond with ONLY the single lowercase category word and nothing else."""
             which_fn=shutil.which,
             exists_fn=os.path.exists,
         )
+        agy_model = resume_tailor._resolve_agy_gemini_model(agy_bin)
         candidates = resume_tailor._build_ai_cli_candidates(
             prompt=prompt,
             pref=pref,
@@ -547,6 +548,7 @@ Respond with ONLY the single lowercase category word and nothing else."""
             agy_bin=agy_bin,
             claude_bin=claude_bin,
             gemini_bin=gemini_bin,
+            agy_model=agy_model,
         )
         has_err_fn = resume_tailor._ai_output_has_error
     except Exception:

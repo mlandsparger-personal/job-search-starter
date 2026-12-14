@@ -3236,6 +3236,52 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         self.assertEqual(boosted - base, 5)
         self.assertEqual(passion_scout._compute_priority_score(100, 100, "like", is_fresh_48h=True), 100)
 
+    def test_fetch_workable_job_api_and_log_auditor_signature_dedup(self) -> None:
+        fake_workable_payload = {
+            "shortcode": "A1B2C3D4E5",
+            "title": "Technical Integration Consultant",
+            "remote": True,
+            "workplace": "remote",
+            "location": {"city": "", "region": None, "country": "United States"},
+            "description": "<p>Own end-to-end <strong>SIS integrations</strong> and REST API troubleshooting.</p>",
+            "requirements": "<ul><li>3+ years integration consulting</li><li>Compensation: $120,000 - $140,000</li></ul>",
+            "benefits": "<p>Remote flexibility and health benefits.</p>",
+        }
+        with mock.patch.object(resume_tailor, "_http_get_text", return_value=json.dumps(fake_workable_payload)):
+            res = resume_tailor.fetch_job_posting_from_url("https://apply.workable.com/northstar-ed-1/j/A1B2C3D4E5/")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["source"], "workable_api")
+        self.assertEqual(res["company"], "Northstar Ed")
+        self.assertEqual(res["role"], "Technical Integration Consultant")
+        self.assertEqual(res["location"], "Remote (United States)")
+        self.assertIn("$120,000", res["salary_range"])
+        self.assertIn("SIS integrations", res["jd_text"])
+        self.assertIn("Remote flexibility", res["jd_text"])
+
+        sig1 = log_auditor._normalize_signature(
+            "[2026-12-11T09:57:56] [ResumeTailor AI Warning] agy exited 3 (elapsed=4.8s prompt_chars=25697 attempt=1/2): error: Third-party quota reached. Resets in 76h41m9s."
+        )
+        sig2 = log_auditor._normalize_signature(
+            "[2026-12-11T12:21:26] [ResumeTailor AI Warning] agy exited 3 (elapsed=3.9s prompt_chars=25841 attempt=2/2): error: Third-party quota reached. Resets in 9h39m45s."
+        )
+        self.assertEqual(sig1, sig2)
+        self.assertIn("elapsed=<S>", sig1)
+        self.assertIn("prompt_chars=<N>", sig1)
+        self.assertIn("attempt=<N>/<N>", sig1)
+        self.assertIn("Resets in <DURATION>", sig1)
+
+        ps_sig1 = log_auditor._normalize_signature(
+            "[2026-12-13T07:39:10-07:00] [PassionScout Audit] boards=79 failed=0 web_raw=78 browser=24(10ats) scored=110 ai_ok=0/10 fallback=10 duration=61.10s"
+        )
+        ps_sig2 = log_auditor._normalize_signature(
+            "[2026-12-14T07:40:19-07:00] [PassionScout Audit] boards=79 failed=0 web_raw=79 browser=22(9ats) scored=111 ai_ok=0/10 fallback=10 duration=57.42s"
+        )
+        self.assertEqual(ps_sig1, ps_sig2)
+        self.assertEqual(
+            log_auditor._human_title_from_signature(sig1, "scripts/resume_tailor.py"),
+            "AI CLI Third-Party Quota Exhausted in scripts/resume_tailor.py",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -802,6 +802,7 @@ def _try_local_ai_with_status(prompt: str, timeout_sec: int = 75) -> Tuple[Optio
         which_fn=shutil.which,
         exists_fn=os.path.exists,
     )
+    agy_model = resume_tailor._resolve_agy_gemini_model(agy_bin)
     candidates = resume_tailor._build_ai_cli_candidates(
         prompt=prompt,
         pref=pref,
@@ -809,6 +810,7 @@ def _try_local_ai_with_status(prompt: str, timeout_sec: int = 75) -> Tuple[Optio
         agy_bin=agy_bin,
         claude_bin=claude_bin,
         gemini_bin=gemini_bin,
+        agy_model=agy_model,
     )
 
     if not candidates:

@@ -995,11 +995,39 @@ class TestAiOptOutEnforcement(unittest.TestCase):
             pref="auto",
             timeout_sec=210,
             agy_bin="/bin/agy",
+            agy_model="gemini-4-carbon-low",
         )
         agy_tailor = cmds_tailor[0]
         self.assertEqual(agy_tailor[1:3], ["-p", "tailor me"])
         self.assertNotIn("--effort", agy_tailor)
         self.assertEqual(agy_tailor[agy_tailor.index("--print-timeout") + 1], "200s")
+        self.assertEqual(agy_tailor[agy_tailor.index("--model") + 1], "gemini-4-carbon-low")
+
+    def test_resolve_agy_gemini_model_skips_orchestrator_and_third_party_models(self) -> None:
+        fake_models_out = (
+            "Fetching available models...\n"
+            "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n"
+            "gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n"
+            "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+            "gemini-4-carbon-low\tGemini 4 Carbon (Low)\n"
+        )
+        resume_tailor._AGY_GEMINI_MODEL_CACHE.clear()
+        try:
+            with (
+                mock.patch.object(resume_tailor, "_get_ai_preferences", return_value=(True, "auto")),
+                mock.patch.object(resume_tailor, "PROFILE_PATH", Path("/nonexistent-profile-path.json")),
+                mock.patch.object(resume_tailor.os.path, "isfile", return_value=True),
+                mock.patch.object(resume_tailor.os, "access", return_value=True),
+                mock.patch.object(
+                    resume_tailor.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["/bin/agy", "models"], 0, stdout=fake_models_out, stderr=""),
+                ),
+            ):
+                picked = resume_tailor._resolve_agy_gemini_model("/bin/agy", force_refresh=True)
+            self.assertEqual(picked, "gemini-4-carbon-low")
+        finally:
+            resume_tailor._AGY_GEMINI_MODEL_CACHE.clear()
 
     def test_run_local_ai_cli_retries_on_timeout_and_discards_partial_exit3(self) -> None:
         complete_out = "===RESUME_MD===\n# Candidate Name\n" + ("Valid resume bullet content. " * 25)

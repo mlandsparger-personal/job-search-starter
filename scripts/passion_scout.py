@@ -3818,10 +3818,13 @@ def _run_fast_ai_cli(prompt: str, timeout_sec: int = 35) -> Optional[str]:
     try:
         import resume_tailor
         enabled, pref = resume_tailor._get_ai_preferences()
+        if not enabled or pref == "none":
+            return None
         agy_bin, claude_bin, gemini_bin = resume_tailor._resolve_local_ai_binaries(
             which_fn=shutil.which,
             exists_fn=os.path.exists,
         )
+        agy_model = resume_tailor._resolve_agy_gemini_model(agy_bin)
         candidates = resume_tailor._build_ai_cli_candidates(
             prompt="",
             pref=pref,
@@ -3829,6 +3832,7 @@ def _run_fast_ai_cli(prompt: str, timeout_sec: int = 35) -> Optional[str]:
             agy_bin=agy_bin,
             claude_bin=claude_bin,
             gemini_bin=gemini_bin,
+            agy_model=agy_model,
         )
         has_err_fn = resume_tailor._ai_output_has_error
     except Exception:

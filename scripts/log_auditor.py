@@ -146,11 +146,16 @@ def _normalize_signature(raw_line: str) -> str:
     s = re.sub(r"\bline\s+\d+\b", "line <N>", s, flags=re.IGNORECASE)
     s = re.sub(r"\bexited\s+\d+\b", "exited <CODE>", s, flags=re.IGNORECASE)
     s = re.sub(r"duration=[0-9.]+s", "duration=<S>", s)
+    s = re.sub(r"elapsed=[0-9.]+s", "elapsed=<S>", s)
+    s = re.sub(r"prompt_chars=\d+", "prompt_chars=<N>", s)
+    s = re.sub(r"attempt=\d+/\d+", "attempt=<N>/<N>", s)
     s = re.sub(r"boards=\d+", "boards=<N>", s)
     s = re.sub(r"web_raw=\d+", "web_raw=<N>", s)
+    s = re.sub(r"browser=\d+\(\d+ats\)", "browser=<N>(<N>ats)", s)
     s = re.sub(r"scored=\d+", "scored=<N>", s)
     s = re.sub(r"ai_ok=\d+/\d+", "ai_ok=<N>/<N>", s)
     s = re.sub(r"fallback=\d+", "fallback=<N>", s)
+    s = re.sub(r"Resets in\s+[0-9dhms]+(?:\s+[0-9dhms]+)*", "Resets in <DURATION>", s, flags=re.IGNORECASE)
     s = re.sub(r"\s+", " ", s).strip()
     return s[:180]
 
@@ -182,6 +187,8 @@ def _human_title_from_signature(signature: str, component: str) -> str:
     s = (signature or "").strip()
     if "IneligibleTierError" in s:
         return f"AI CLI IneligibleTierError in {component}"
+    if "Third-party quota reached" in s or "third-party quota" in s.lower():
+        return f"AI CLI Third-Party Quota Exhausted in {component}"
     if "_GaxiosError" in s or "Resource has been exhausted" in s:
         return f"AI CLI Quota Exhausted in {component}"
     if "ai_ok=" in s:
@@ -478,6 +485,7 @@ def triage_open_bugs_with_agy(bugs: List[dict], timeout_sec: int = 60) -> Dict[s
         which_fn=shutil.which,
         exists_fn=os.path.exists,
     )
+    agy_model = resume_tailor._resolve_agy_gemini_model(agy_bin)
     cli_cmds = resume_tailor._build_ai_cli_candidates(
         prompt="",
         pref=pref,
@@ -485,6 +493,7 @@ def triage_open_bugs_with_agy(bugs: List[dict], timeout_sec: int = 60) -> Dict[s
         agy_bin=agy_bin,
         claude_bin=claude_bin,
         gemini_bin=gemini_bin,
+        agy_model=agy_model,
     )
     if not cli_cmds:
         for b in candidates_to_triage:
@@ -884,6 +893,7 @@ def run_deep_bug_review(
                 which_fn=shutil.which,
                 exists_fn=os.path.exists,
             )
+            agy_model = resume_tailor._resolve_agy_gemini_model(agy_bin)
             cli_cmds = resume_tailor._build_ai_cli_candidates(
                 prompt="",
                 pref=pref,
@@ -891,6 +901,7 @@ def run_deep_bug_review(
                 agy_bin=agy_bin,
                 claude_bin=claude_bin,
                 gemini_bin=gemini_bin,
+                agy_model=agy_model,
             )
             if cli_cmds:
                 prompt = (

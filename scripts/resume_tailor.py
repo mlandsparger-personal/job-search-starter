@@ -314,6 +314,53 @@ def _fetch_lever_job(url: str) -> dict:
     return {}
 
 
+def _fetch_workable_job(url: str) -> dict:
+    m = re.search(r"apply\.workable\.com/([^/]+)/j/([A-Za-z0-9]+)", url, re.I)
+    if not m:
+        return {}
+    org, shortcode = m.group(1), m.group(2)
+    api_url = f"https://apply.workable.com/api/v2/accounts/{urllib.parse.quote(org)}/jobs/{urllib.parse.quote(shortcode)}"
+    try:
+        data = json.loads(_http_get_text(api_url, accept="application/json"))
+        parts = []
+        for field in ("description", "requirements", "benefits"):
+            val = str(data.get(field) or "").strip()
+            if val:
+                cleaned = _strip_html(val)
+                if cleaned:
+                    parts.append(cleaned)
+        jd_plain = "\n\n".join(parts)
+
+        loc_obj = data.get("location") if isinstance(data.get("location"), dict) else {}
+        loc_bits = [
+            str(loc_obj.get(k) or "").strip()
+            for k in ("city", "region", "country")
+            if str(loc_obj.get(k) or "").strip()
+        ]
+        loc_str = ", ".join(loc_bits)
+        is_remote = bool(data.get("remote")) or str(data.get("workplace") or "").strip().lower() == "remote"
+        if is_remote:
+            location = f"Remote ({loc_str})" if (loc_str and "remote" not in loc_str.lower()) else "Remote"
+        else:
+            location = loc_str or "Remote"
+
+        clean_org = re.sub(r"-\d+$", "", org).strip("-") or org
+        company = clean_org.replace("-", " ").title()
+        return {
+            "ok": bool(jd_plain),
+            "company": company,
+            "role": str(data.get("title") or "").strip(),
+            "location": location,
+            "salary_range": extract_salary_from_text(jd_plain),
+            "jd_text": jd_plain,
+            "source": "workable_api",
+            "error": "",
+        }
+    except Exception:
+        pass
+    return {}
+
+
 def fetch_job_posting_from_url(url: str) -> dict:
     """
     Fetch structured job posting details (company, role, location, salary_range, jd_text)
@@ -324,7 +371,7 @@ def fetch_job_posting_from_url(url: str) -> dict:
         return {"ok": False, "company": "", "role": "", "location": "", "salary_range": "", "jd_text": "", "source": "none", "error": "Invalid or missing URL"}
 
     # Try ATS-specific APIs first
-    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job):
+    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job):
         res = fetcher(clean_url)
         if res.get("ok") and len(res.get("jd_text", "")) >= 120:
             return res
@@ -496,6 +543,78 @@ def _resolve_local_ai_binaries(
     return agy_bin, claude_bin, gemini_bin
 
 
+_AGY_GEMINI_MODEL_CACHE: Dict[str, str] = {}
+
+
+def _resolve_agy_gemini_model(agy_bin: str, force_refresh: bool = False) -> str:
+    """
+    Return the preferred non-orchestrator Gemini model ID for headless `agy` runs.
+    Respects AI opt-out settings (`enabled=False` / `preferred_cli='none'`),
+    checks optional `profile.json -> ai_settings.agy_model`, then caches `agy models` lookup.
+    """
+    enabled, pref = _get_ai_preferences()
+    if not enabled or pref == "none":
+        return ""
+    if PROFILE_PATH.exists():
+        try:
+            ai_cfg = json.loads(PROFILE_PATH.read_text(encoding="utf-8")).get("ai_settings") or {}
+            explicit = str(ai_cfg.get("agy_model") or "").strip()
+            if explicit:
+                return explicit
+        except Exception:
+            pass
+
+    if not agy_bin:
+        return ""
+    if not force_refresh and agy_bin in _AGY_GEMINI_MODEL_CACHE:
+        return _AGY_GEMINI_MODEL_CACHE[agy_bin]
+    if not (os.path.isfile(agy_bin) and os.access(agy_bin, os.X_OK)):
+        return ""
+
+    try:
+        sandbox_dir, child_env = _ensure_ai_sandbox_dir()
+        proc = subprocess.run(
+            [agy_bin, "models"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=12,
+            cwd=str(sandbox_dir),
+            env=child_env,
+        )
+        if proc.returncode != 0:
+            return ""
+        gemini_models: List[str] = []
+        for raw_ln in (proc.stdout or "").splitlines():
+            parts = raw_ln.strip().split()
+            if not parts:
+                continue
+            tok = parts[0].strip()
+            low = tok.lower()
+            if low.startswith("gemini-") and "orchestrator" not in low and tok not in gemini_models:
+                gemini_models.append(tok)
+        if not gemini_models:
+            return ""
+
+        selected = next((m for m in gemini_models if "flash" in m.lower()), "")
+        if not selected:
+            for tier_hint in ("carbon-low", "hydrogen-low", "neon-low"):
+                selected = next((m for m in gemini_models if tier_hint in m.lower()), "")
+                if selected:
+                    break
+        if not selected:
+            selected = next((m for m in gemini_models if m.lower().endswith("-low")), "")
+        if not selected:
+            selected = next((m for m in gemini_models if m.lower().endswith("-medium")), "")
+        if not selected:
+            selected = gemini_models[0]
+
+        _AGY_GEMINI_MODEL_CACHE[agy_bin] = selected
+        return selected
+    except Exception:
+        return ""
+
+
 def _build_ai_cli_candidates(
     prompt: str,
     pref: str = "auto",
@@ -503,6 +622,7 @@ def _build_ai_cli_candidates(
     agy_bin: str = "",
     claude_bin: str = "",
     gemini_bin: str = "",
+    agy_model: str = "",
 ) -> List[List[str]]:
     """
     Build ordered headless CLI commands, keeping `-p, prompt` at indexes `[1], [2]`.
@@ -512,7 +632,7 @@ def _build_ai_cli_candidates(
     agy_print_timeout = f"{max(10, int(timeout_sec) - 10)}s"
     cmd_map: Dict[str, List[str]] = {}
     if agy_bin:
-        cmd_map["agy"] = [
+        agy_cmd = [
             agy_bin,
             "-p",
             prompt,
@@ -522,6 +642,9 @@ def _build_ai_cli_candidates(
             "--print-timeout",
             agy_print_timeout,
         ]
+        if agy_model:
+            agy_cmd.extend(["--model", agy_model])
+        cmd_map["agy"] = agy_cmd
     if claude_bin:
         cmd_map["claude"] = [claude_bin, "-p", prompt]
     if gemini_bin:
@@ -572,6 +695,7 @@ def _run_local_ai_cli(
         which_fn=shutil.which,
         exists_fn=os.path.exists,
     )
+    agy_model = _resolve_agy_gemini_model(agy_bin)
     candidates = _build_ai_cli_candidates(
         prompt=prompt,
         pref=pref,
@@ -579,6 +703,7 @@ def _run_local_ai_cli(
         agy_bin=agy_bin,
         claude_bin=claude_bin,
         gemini_bin=gemini_bin,
+        agy_model=agy_model,
     )
     sandbox_dir, child_env = _ensure_ai_sandbox_dir()
 
@@ -609,7 +734,9 @@ def _run_local_ai_cli(
                     f"(elapsed={elapsed:.1f}s prompt_chars={len(prompt)} attempt={attempt + 1}/{attempts}): {err_msg}",
                     flush=True,
                 )
-                is_timeout = proc.returncode == 3 or "print timeout" in err_msg.lower() or "timed out" in err_msg.lower()
+                err_low = err_msg.lower()
+                is_quota = "quota" in err_low or "rate limit" in err_low
+                is_timeout = (not is_quota) and ("print timeout" in err_low or "timed out" in err_low)
                 if is_timeout and attempt + 1 < attempts:
                     continue
                 break
@@ -656,6 +783,7 @@ def check_local_ai_cli_health(timeout_sec: int = 35) -> dict:
         which_fn=shutil.which,
         exists_fn=os.path.exists,
     )
+    agy_model = _resolve_agy_gemini_model(agy_bin)
     candidates = _build_ai_cli_candidates(
         prompt="Reply with ONLY the word: OK",
         pref=pref,
@@ -663,6 +791,7 @@ def check_local_ai_cli_health(timeout_sec: int = 35) -> dict:
         agy_bin=agy_bin,
         claude_bin=claude_bin,
         gemini_bin=gemini_bin,
+        agy_model=agy_model,
     )
     if not candidates:
         return {
