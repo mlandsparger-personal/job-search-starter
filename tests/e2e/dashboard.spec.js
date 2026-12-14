@@ -107,6 +107,25 @@ test.describe.serial('Job Search Command Center E2E Quality Gates', () => {
     const card = page.locator('#pipelineCardsGrid .pipeline-job-card', { hasText: 'Acme Observability' });
     await expect(card).toBeVisible();
 
+    // Verify Sidebar Application Search filters by company / job title & clears cleanly
+    await page.locator('#sidebarAppSearch').fill('Lead Quality');
+    await expect(page.locator('#appList')).toContainText('Acme Observability');
+    await expect(page.locator('#sidebarSearchCount')).toBeVisible();
+    await page.locator('#sidebarAppSearch').fill('NoSuchEmployerXYZ');
+    await expect(page.locator('#appList')).not.toContainText('Acme Observability');
+    await page.locator('#btnClearSidebarSearch').click();
+    await expect(page.locator('#appList')).toContainText('Acme Observability');
+
+    // Verify Pipeline Top Search syncs with Manage Pipeline search & clears cleanly
+    await page.locator('#pipelineTopSearchInput').fill('Acme Quality');
+    await expect(page.locator('#pipelineSearchInput')).toHaveValue('Acme Quality');
+    await expect(card).toBeVisible();
+    await page.locator('#pipelineTopSearchInput').fill('NoSuchEmployerXYZ');
+    await expect(card).toHaveCount(0);
+    await page.locator('#btnClearPipelineTopSearch').click();
+    await expect(page.locator('#pipelineSearchInput')).toHaveValue('');
+    await expect(card).toBeVisible();
+
     await card.click();
     await expect(page.locator('#viewApp')).toBeVisible();
     await expect(page.locator('#wsCompanyName')).toContainText('Acme Observability');

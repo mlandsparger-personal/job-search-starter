@@ -1025,6 +1025,66 @@
       font-family: inherit;
       font-size: 12.5px;
     }
+    .sidebar-search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      margin: 0 12px 8px 12px;
+    }
+    .pipeline-search-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      min-width: 220px;
+    }
+    .sidebar-search-icon {
+      position: absolute;
+      left: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      pointer-events: none;
+      color: var(--muted);
+    }
+    input.sidebar-search-input {
+      width: 100%;
+      height: 30px;
+      padding: 5px 26px 5px 28px;
+      font-size: 12px;
+      border-radius: 7px;
+      background: var(--surface-sub);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    input.sidebar-search-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    button.sidebar-search-clear {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      box-shadow: none;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    button.sidebar-search-clear:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+      border-color: transparent;
+    }
     .form-row {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1521,6 +1581,8 @@
         width: 100%;
         flex-wrap: wrap;
       }
+      .pipeline-search-wrap,
+      #pipelineTopSearchInput,
       #pipelineSearchInput {
         min-width: 0 !important;
         width: 100% !important;
@@ -1923,6 +1985,7 @@
   <aside>
     <div class="sidebar-section-label">
       <span>Applications</span>
+      <span id="sidebarSearchCount" class="badge tnum" style="display:none;font-size:10px;padding:1px 6px;"></span>
     </div>
     <div class="kpi-grid">
       <div class="kpi-box active" id="filter-all" onclick="setFilter('all')">
@@ -1941,6 +2004,12 @@
         <div class="kpi-num" id="kpiTailoring">0</div>
         <div class="kpi-label">Tailoring</div>
       </div>
+    </div>
+
+    <div class="sidebar-search-wrap">
+      <svg class="ui-icon-sm sidebar-search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="text" id="sidebarAppSearch" class="sidebar-search-input" oninput="onSidebarAppSearch()" placeholder="Search company or job title..." aria-label="Search applications by company or job title" />
+      <button type="button" id="btnClearSidebarSearch" class="sidebar-search-clear" onclick="clearSidebarAppSearch()" title="Clear search" aria-label="Clear sidebar search">&times;</button>
     </div>
 
     <!-- UPCOMING INTERVIEWS & ACTION QUEUE WIDGET (Hidden in sidebar to avoid duplicating top Interview Schedule) -->
@@ -1982,6 +2051,11 @@
             <span>Job Pipeline Overview &amp; Velocity</span>
           </span>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <div class="pipeline-search-wrap">
+              <svg class="ui-icon-sm sidebar-search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="pipelineTopSearchInput" class="sidebar-search-input" oninput="onPipelineSearchChange(this.value, 'pipelineTopSearchInput')" placeholder="Search company or job title..." aria-label="Search pipeline by company or job title" style="min-width:230px;" />
+              <button type="button" id="btnClearPipelineTopSearch" class="sidebar-search-clear" onclick="clearPipelineSearch()" title="Clear search" aria-label="Clear pipeline search">&times;</button>
+            </div>
             <button class="secondary" onclick="showView('report')">
               <svg class="ui-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
               <span id="pipelineReportBtnLabel">Work Search Report</span>
@@ -2048,7 +2122,11 @@
               </span>
             </h3>
             <div class="pipeline-toolbar-controls">
-              <input type="text" id="pipelineSearchInput" oninput="renderPipelineDetails()" placeholder="Filter company, role, location, track..." style="min-width:240px;" />
+              <div class="pipeline-search-wrap">
+                <svg class="ui-icon-sm sidebar-search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="pipelineSearchInput" class="sidebar-search-input" oninput="onPipelineSearchChange(this.value, 'pipelineSearchInput')" placeholder="Filter by company, job title, location, track..." style="min-width:250px;" />
+                <button type="button" id="btnClearPipelineSearch" class="sidebar-search-clear" onclick="clearPipelineSearch()" title="Clear search" aria-label="Clear pipeline filter">&times;</button>
+              </div>
               <div class="layout-toggle-group" title="Switch Pipeline Layout">
                 <button class="chip active" id="pMode-cards" onclick="setPipelineViewMode('cards')">
                   <svg class="ui-icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
@@ -4632,6 +4710,24 @@
       return `https://www.google.com/s2/favicons?domain=${cleanSlug || "example"}.com&sz=64`;
     }
 
+    function matchesSearchTokens(haystack, rawQuery) {
+      const q = String(rawQuery || "").toLowerCase().trim();
+      if (!q) return true;
+      const hay = String(haystack || "").toLowerCase();
+      const tokens = q.split(/\s+/).filter(Boolean);
+      return tokens.every(tok => hay.includes(tok));
+    }
+
+    function onSidebarAppSearch() {
+      renderAppList();
+    }
+
+    function clearSidebarAppSearch() {
+      const inp = document.getElementById("sidebarAppSearch");
+      if (inp) inp.value = "";
+      renderAppList();
+    }
+
     function renderAppList() {
       const container = document.getElementById("appList");
       container.innerHTML = "";
@@ -4644,8 +4740,31 @@
         apps = apps.filter(a => ["tailoring", "ready to apply"].includes((a.status || "").toLowerCase()));
       }
 
+      const rawQ = ((document.getElementById("sidebarAppSearch") || {}).value || "").trim();
+      const clearBtn = document.getElementById("btnClearSidebarSearch");
+      if (clearBtn) clearBtn.style.display = rawQ ? "inline-flex" : "none";
+
+      const beforeSearchCount = apps.length;
+      if (rawQ) {
+        apps = apps.filter(a => matchesSearchTokens(`${a.company || ""} ${a.role || ""}`, rawQ));
+      }
+
+      const countBadge = document.getElementById("sidebarSearchCount");
+      if (countBadge) {
+        if (rawQ) {
+          countBadge.textContent = `${apps.length} / ${beforeSearchCount}`;
+          countBadge.style.display = "inline-flex";
+        } else {
+          countBadge.style.display = "none";
+        }
+      }
+
       if (!apps.length) {
-        container.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">No jobs in this filter yet.<br/><br/>Click <b>New App</b> or <b>Sync</b> to import applications.</div>`;
+        if (rawQ) {
+          container.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">No applications matching &ldquo;${escapeHtml(rawQ)}&rdquo;.<br/><br/><button type="button" class="chip" onclick="clearSidebarAppSearch()">Clear Search</button></div>`;
+        } else {
+          container.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:12.5px;">No jobs in this filter yet.<br/><br/>Click <b>New App</b> or <b>Sync</b> to import applications.</div>`;
+        }
         return;
       }
 
@@ -4957,7 +5076,13 @@
 
       renderFollowupQueuePanel();
 
-      const q = ((document.getElementById("pipelineSearchInput") || {}).value || "").toLowerCase().trim();
+      const topInp = document.getElementById("pipelineTopSearchInput");
+      const tblInp = document.getElementById("pipelineSearchInput");
+      const q = ((tblInp && tblInp.value) || (topInp && topInp.value) || "").trim();
+      const clrTop = document.getElementById("btnClearPipelineTopSearch");
+      const clrTbl = document.getElementById("btnClearPipelineSearch");
+      if (clrTop) clrTop.style.display = q ? "inline-flex" : "none";
+      if (clrTbl) clrTbl.style.display = q ? "inline-flex" : "none";
       let filtered = apps.filter(a => {
         const s = (a.status || "").toLowerCase();
         if (PIPELINE_FILTER === "active" && ["rejected", "archived"].includes(s)) return false;
@@ -4966,9 +5091,8 @@
         if (PIPELINE_FILTER === "on_hold" && s !== "on hold") return false;
         if (PIPELINE_FILTER === "ready" && !["tailoring", "ready to apply", "saved"].includes(s)) return false;
         if (PIPELINE_FILTER === "rejected" && s !== "rejected") return false;
-        if (q) {
-          const hay = `${a.company} ${a.role} ${a.location} ${a.resume_track} ${a.status}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+        if (q && !matchesSearchTokens(`${a.company || ""} ${a.role || ""} ${a.location || ""} ${a.resume_track || ""} ${a.status || ""}`, q)) {
+          return false;
         }
         return true;
       });
@@ -7815,6 +7939,31 @@
       }
     }
 
+    function onPipelineSearchChange(val, sourceId) {
+      const topInp = document.getElementById("pipelineTopSearchInput");
+      const tblInp = document.getElementById("pipelineSearchInput");
+      if (sourceId !== "pipelineTopSearchInput" && topInp) topInp.value = val;
+      if (sourceId !== "pipelineSearchInput" && tblInp) tblInp.value = val;
+      const hasVal = Boolean(String(val || "").trim());
+      const clrTop = document.getElementById("btnClearPipelineTopSearch");
+      const clrTbl = document.getElementById("btnClearPipelineSearch");
+      if (clrTop) clrTop.style.display = hasVal ? "inline-flex" : "none";
+      if (clrTbl) clrTbl.style.display = hasVal ? "inline-flex" : "none";
+      renderPipelineDetails();
+    }
+
+    function clearPipelineSearch() {
+      const topInp = document.getElementById("pipelineTopSearchInput");
+      const tblInp = document.getElementById("pipelineSearchInput");
+      if (topInp) topInp.value = "";
+      if (tblInp) tblInp.value = "";
+      const clrTop = document.getElementById("btnClearPipelineTopSearch");
+      const clrTbl = document.getElementById("btnClearPipelineSearch");
+      if (clrTop) clrTop.style.display = "none";
+      if (clrTbl) clrTbl.style.display = "none";
+      renderPipelineDetails();
+    }
+
     let SHOW_FOLLOWUP_ARCHIVE = false;
 
     function toggleFollowupArchiveMode() {
@@ -7830,18 +7979,32 @@
       const archBtn = document.getElementById("btnFollowupArchiveToggle");
       if (!panel || !listEl) return;
 
-      const queue = Array.isArray(STATE.followup_queue) ? STATE.followup_queue : [];
-      if (!queue.length) {
+      const baseQueue = Array.isArray(STATE.followup_queue) ? STATE.followup_queue : [];
+      if (!baseQueue.length) {
         panel.style.display = "none";
         return;
       }
       panel.style.display = "flex";
+
+      const pTop = document.getElementById("pipelineTopSearchInput");
+      const pTbl = document.getElementById("pipelineSearchInput");
+      const q = ((pTbl && pTbl.value) || (pTop && pTop.value) || "").trim();
+      const queue = q
+        ? baseQueue.filter(it => matchesSearchTokens(`${it.company || ""} ${it.role || ""}`, q))
+        : baseQueue;
+
       const sweetSpot = queue.filter(it => it.is_sweet_spot);
       const olderCount = queue.length - sweetSpot.length;
       const visible = (SHOW_FOLLOWUP_ARCHIVE || !sweetSpot.length) ? queue : sweetSpot.slice(0, 8);
 
       if (countBadge) {
-        countBadge.textContent = `${sweetSpot.length} in 5–21d window · ${queue.length} total silent`;
+        if (q && !queue.length) {
+          countBadge.textContent = "0 matching";
+        } else if (q) {
+          countBadge.textContent = `${queue.length} matching (${sweetSpot.length} in 5–21d window)`;
+        } else {
+          countBadge.textContent = `${sweetSpot.length} in 5–21d window · ${queue.length} total silent`;
+        }
       }
       if (archBtn) {
         archBtn.style.display = olderCount > 0 ? "inline-flex" : "none";
@@ -7851,6 +8014,11 @@
       }
       if (metaEl) {
         metaEl.innerHTML = "<strong>Step 1:</strong> Open the company's verified LinkedIn People tab to find a Hiring Manager or Recruiter &rarr; <strong>Step 2:</strong> Copy the LinkedIn note (or open the workspace to enter their name for corporate email guesses) &rarr; <strong>Step 3:</strong> Click <strong>Log Sent</strong>.";
+      }
+
+      if (q && !queue.length) {
+        listEl.innerHTML = `<div style="font-size:12px;color:var(--muted);padding:6px 2px;">No silent follow-ups matching &ldquo;${escapeHtml(q)}&rdquo;.</div>`;
+        return;
       }
 
       listEl.innerHTML = visible.map(it => {
