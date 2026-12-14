@@ -1324,7 +1324,7 @@ def _build_heuristic_cover_paragraphs(
         )
         p3_core = (
             (top_b[1] + " ") if len(top_b) > 1
-            else f"Previously across {earlier_companies}, I owned CI/CD pipelines, Kubernetes operations, and zero-downtime cloud releases. "
+            else f"Previously across {earlier_companies}, I owned CI/CD pipelines, release governance, and production monitoring for cloud platforms. "
         )
         default_close = f"I am excited to bring this operational rigor and automation velocity to **{company}**."
         p3 = p3_core + _build_passion_project_closing(company, role, p_ctx, r_projs, default_close)
@@ -1386,10 +1386,10 @@ def _deterministic_tailor(
     clean_lines = _strip_emojis(source_md).splitlines()
     out_lines: List[str] = []
     headline_by_domain = {
-        "implementation": f"**{role} | SaaS Implementation, Customer Onboarding & Team Leadership**",
-        "qa": f"**{role} | QA Architecture, Release Governance & Test Automation**",
+        "implementation": f"**{role} | Technical Implementations, Integrations & Customer Enablement**",
+        "qa": f"**{role} | Product QA, Test Strategy & Release Verification**",
         "director": f"**{role} | IT Operations, Enterprise Systems & Cross-Functional Leadership**",
-        "cloudops": f"**{role} | Staff CloudOps, Observability & Site Reliability Leader**",
+        "cloudops": f"**{role} | Observability, Dashboards & Cloud Operations**",
     }
     replaced_headline = False
     replaced_contact = False
@@ -1542,7 +1542,7 @@ CANONICAL SOURCE OF TRUTH (MASTER RESUME):
 {master_md[:8000]}
 
 NON-NEGOTIABLE GUARDRAILS:
-1. ZERO FABRICATION: ONLY cite employers, schools, titles, projects, and date ranges present in the CANONICAL MASTER RESUME above. Never invent any employer, school, project, metric, or date.
+1. ZERO FABRICATION OR OVERCLAIMING: ONLY cite employers, schools, titles, projects, and date ranges present in the CANONICAL MASTER RESUME above. Never invent any employer, school, project, metric, or date; NEVER inflate or alter job titles (e.g., never add "Staff", "Principal", or "Director"); and NEVER claim infrastructure, Kubernetes, Terraform, or IaC management unless explicitly stated in the canonical master resume.
 2. ZERO EMOJIS: Do not use any emoji characters anywhere in the resume or cover letter. Separate contact items with " · ".
 3. RESUME TAILORING FOR EXACT ROLE ({role}):
    - STRICT LENGTH & 6-SECOND SKIM DISCIPLINE: Keep total length between **620 and 720 words** so the PDF fits strictly within **2 pages** (never spill onto page 3). Omit graduation years and legacy certifications older than 15 years unless explicitly requested by the JD.
@@ -1552,7 +1552,7 @@ NON-NEGOTIABLE GUARDRAILS:
      - `<Single contact line with · separators>`
      - `## Professional Summary` (2–3 crisp sentences tailored directly to {company} and {role})
      - For **Implementation / Solutions / Integrations / Customer Success** or **QA / Quality / Release** roles: include `## Selected <Domain> Impact` with 3 concise high-signal bullets right below Summary surfacing your strongest verified domain wins in the top third of Page 1, and reframe recent CloudOps/SRE roles around stakeholder delivery, migration playbooks, release verification, and Tier-3 troubleshooting.
-     - For **SRE / CloudOps / Platform** roles: lead bullets with production cloud/observability architecture and operational outcomes, presenting AI coding assistants as a supporting accelerator rather than the headline of multiple bullets.
+     - For **Observability / Monitoring / CloudOps** roles: lead bullets with concrete dashboarding, telemetry migrations, alerting hygiene, operational outcomes, and internal tooling grounded strictly in the canonical master resume, without inventing infrastructure or Kubernetes claims.
      - `## Core Competencies` (4–5 concise bold-labeled bullets reordered and emphasized for {role}'s top JD requirements)
      - `## Professional Experience` with EVERY verified employer header formatted strictly on two lines:
        `### <Role> | <Company – Location>`
