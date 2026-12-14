@@ -3282,6 +3282,52 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "AI CLI Third-Party Quota Exhausted in scripts/resume_tailor.py",
         )
 
+    def test_passion_scout_company_commission_and_full_time_exclusions(self) -> None:
+        self.assertTrue(passion_scout._is_excluded_company("NorthStar Edu", "", ["northstar edu"]))
+        self.assertTrue(passion_scout._is_excluded_company("ClassDojo", "", ["class dojo"]))
+        self.assertTrue(
+            passion_scout._is_excluded_company(
+                "LMS Vendor",
+                "https://jobs.ashbyhq.com/northstaredu/1234",
+                ["northstar edu"],
+            )
+        )
+        self.assertFalse(passion_scout._is_excluded_company("Acme EdTech", "https://acme.example/jobs/1", ["northstar edu"]))
+
+        self.assertTrue(
+            passion_scout._is_commission_role(
+                "Solutions Engineer",
+                "$92,000 - $112,800 • $18,000 - $28,220 Commission",
+                "Partner with customers.",
+            )
+        )
+        self.assertTrue(
+            passion_scout._is_commission_role(
+                "Solutions Engineer",
+                "$120,000 - $140,000",
+                "Compensation includes base + commission and uncapped OTE potential.",
+            )
+        )
+        self.assertFalse(
+            passion_scout._is_commission_role(
+                "Technical Implementation Specialist",
+                "$115,000 - $135,000",
+                "Full-time salaried role implementing customer API integrations.",
+            )
+        )
+
+        self.assertTrue(passion_scout._is_non_full_time_role("Contract QA Engineer", "Remote QA role"))
+        self.assertTrue(passion_scout._is_non_full_time_role("QA Engineer", "Employment Type: Contract\n6 month engagement"))
+        self.assertTrue(passion_scout._is_non_full_time_role("QA Engineer", "Remote role", employment_type="Part-time"))
+        # Must NOT false-positive on SaaS contract management software
+        self.assertFalse(
+            passion_scout._is_non_full_time_role(
+                "Technical Implementation Specialist",
+                "Implement enterprise SaaS contract management workflows and customer onboarding integrations.",
+                employment_type="Full-time",
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

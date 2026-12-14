@@ -136,6 +136,9 @@ DEFAULT_PASSION_PROFILE: dict = {
         "casino",
         "sportsbook",
     ],
+    "excluded_companies": [],
+    "exclude_commission_roles": False,
+    "full_time_only": False,
     "benchmark_slugs": [],
     "min_base_salary": 120000,
     "allow_mission_below_floor": True,
@@ -802,6 +805,7 @@ def _merge_passion_profile(raw_pp: Optional[dict]) -> dict:
         "preferred_role_archetypes",
         "deprioritized_role_archetypes",
         "excluded_industries",
+        "excluded_companies",
         "domains",
     ):
         if key in raw_pp and raw_pp[key] is not None:
@@ -848,6 +852,10 @@ def _merge_passion_profile(raw_pp: Optional[dict]) -> dict:
         merged["mission_floor_salary"] = max(0, int(raw_pp["mission_floor_salary"]))
     if raw_pp.get("allow_mission_below_floor") is not None:
         merged["allow_mission_below_floor"] = bool(raw_pp["allow_mission_below_floor"])
+    if raw_pp.get("exclude_commission_roles") is not None:
+        merged["exclude_commission_roles"] = bool(raw_pp["exclude_commission_roles"])
+    if raw_pp.get("full_time_only") is not None:
+        merged["full_time_only"] = bool(raw_pp["full_time_only"])
 
     if isinstance(raw_pp.get("daily_digest"), dict):
         dd = dict(merged["daily_digest"])
@@ -3495,6 +3503,66 @@ def _is_excluded_industry(company: str, role: str, jd_text: str, excluded_indust
     return False
 
 
+def _is_excluded_company(company: str, job_url: str, excluded_companies: List[str]) -> bool:
+    if not excluded_companies:
+        return False
+    comp_low = str(company or "").lower()
+    comp_compact = re.sub(r"[^a-z0-9]+", "", comp_low)
+    url_low = str(job_url or "").lower()
+    for raw_term in excluded_companies:
+        term = str(raw_term or "").strip().lower()
+        if not term:
+            continue
+        term_compact = re.sub(r"[^a-z0-9]+", "", term)
+        if _keyword_in_text(term, comp_low):
+            return True
+        if term_compact and len(term_compact) >= 4 and term_compact in comp_compact:
+            return True
+        if term_compact and len(term_compact) >= 5 and re.search(rf"(?:/|[.-]){re.escape(term_compact)}(?:/|[.-]|$)", url_low):
+            return True
+    return False
+
+
+_COMMISSION_HEADER_RE = re.compile(
+    r"\b(?:commission(?:s)?|ote|on[- ]target\s+earnings?|uncapped\s+(?:commission|earning|comp)|variable\s+comp(?:ensation)?|sales\s+quota)\b",
+    re.IGNORECASE,
+)
+_COMMISSION_JD_RE = re.compile(
+    r"(?:\b(?:base|salary)\s*(?:\+|plus|and)\s*commission\b|\bcommission\s+(?:plan|structure|eligible|potential|compensation|earnings?|bonus)\b|\buncapped\s+commission\b|\bon[- ]target\s+earnings?\b|\bote\s*(?:of|:|\$|\d)|\bquota[- ]carrying\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_commission_role(role: str, salary_range: str, jd_text: str) -> bool:
+    header = f"{role}\n{salary_range}"
+    if _COMMISSION_HEADER_RE.search(header):
+        return True
+    if _COMMISSION_JD_RE.search(jd_text or ""):
+        return True
+    return False
+
+
+_CONTRACT_TITLE_RE = re.compile(
+    r"\b(?:contract(?:or)?|contract[- ]to[- ]hire|c2h|1099|c2c|corp[- ]to[- ]corp|temporary|temp|freelance|part[- ]time|seasonal|intern(?:ship)?)\b",
+    re.IGNORECASE,
+)
+_CONTRACT_JD_RE = re.compile(
+    r"(?:(?:employment|position|job|work|role)\s+type\s*[:\-]\s*(?:contract(?:or)?|part[- ]time|temporary|freelance|1099|intern(?:ship)?)\b"
+    r"|\b(?:this is a|we are (?:seeking|hiring) a|hiring for a)\s+(?:\d+[- ]month\s+)?(?:contract(?:or)?|temporary|part[- ]time|freelance|1099)\b"
+    r"|\b(?:w-?2\s+contract|1099\s+contract(?:or)?|c2c\s+only|corp[- ]to[- ]corp|contract[- ]to[- ]hire|fixed[- ]term\s+contract)\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_non_full_time_role(role: str, jd_text: str, employment_type: str = "") -> bool:
+    header = f"{role}\n{employment_type}"
+    if _CONTRACT_TITLE_RE.search(header):
+        return True
+    if _CONTRACT_JD_RE.search((jd_text or "")[:2500]):
+        return True
+    return False
+
+
 def _feedback_keyword_tokens(entry: dict) -> Set[str]:
     text = f"{entry.get('company', '')} {entry.get('role', '')}".lower()
     return {
@@ -3537,6 +3605,9 @@ def agent_score_two_axis(
     }
 
     excluded_industries = profile.get("excluded_industries") or []
+    excluded_companies = profile.get("excluded_companies") or []
+    exclude_commission_roles = bool(profile.get("exclude_commission_roles", False))
+    full_time_only = bool(profile.get("full_time_only", False))
     preferred_archetypes = [str(x).lower() for x in (profile.get("preferred_role_archetypes") or [])]
     deprioritized_archetypes = [str(x).lower() for x in (profile.get("deprioritized_role_archetypes") or [])]
     benchmark_kws = _load_benchmark_keywords(profile.get("benchmark_slugs") or [])
@@ -3612,8 +3683,18 @@ def agent_score_two_axis(
         if comp_role in dismissed_comp_roles or raw_comp_role in dismissed_comp_roles:
             continue
 
-        # 2. Hard excluded industries check (gambling, betting, sportsbook, casino, etc.)
+        # 2. Hard excluded industries & companies check
         if _is_excluded_industry(company, role, jd_text, excluded_industries):
+            continue
+        if _is_excluded_company(company, job_url, excluded_companies):
+            continue
+
+        # 2b. Full-time only & no-commission compensation filters
+        salary_raw_check = (job.get("salary_range") or "").strip() or extract_salary_from_text(jd_text)
+        emp_type = str(job.get("employment_type") or job.get("commitment") or "").strip()
+        if full_time_only and _is_non_full_time_role(role, jd_text, emp_type):
+            continue
+        if exclude_commission_roles and _is_commission_role(role, salary_raw_check, jd_text):
             continue
 
         # 3. Domain resolution
