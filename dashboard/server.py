@@ -1075,6 +1075,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json(list_bugs_summary())
             return
 
+        if path.startswith("/api/bugs/attachment/"):
+            rel_parts = path.split("/api/bugs/attachment/", 1)[1].strip("/").split("/")
+            if len(rel_parts) != 2 or any(".." in p or not p for p in rel_parts):
+                self._send_json({"ok": False, "error": "Invalid attachment path"}, status=400)
+                return
+            att_root = (ROOT_DIR / "bugs" / "attachments").resolve()
+            target_file = (att_root / rel_parts[0] / rel_parts[1]).resolve()
+            try:
+                target_file.relative_to(att_root)
+            except ValueError:
+                self._send_json({"ok": False, "error": "Forbidden"}, status=403)
+                return
+            if not target_file.is_file():
+                self._send_json({"ok": False, "error": "Attachment not found"}, status=404)
+                return
+            ctype, _ = mimetypes.guess_type(str(target_file))
+            data_bytes = target_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data_bytes)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data_bytes)
+            return
+
         if path == "/api/story-bank":
             sb_md = story_bank.load_story_bank_markdown()
             self._send_json(
@@ -1609,6 +1634,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     item_type=str(body.get("item_type") or "bug"),
                     severity=str(body.get("severity") or "P2"),
                     component=str(body.get("component") or "dashboard/index.html"),
+                    attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else None,
                 )
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return

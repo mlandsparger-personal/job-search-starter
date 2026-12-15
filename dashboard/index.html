@@ -4130,7 +4130,12 @@
       </div>
       <div>
         <label class="form-label" for="manualBugDescription">Description / Desired Behavior *</label>
-        <textarea id="manualBugDescription" rows="5" placeholder="Describe what happened, steps to reproduce, or how the new feature/enhancement should work..." style="width:100%;resize:vertical;"></textarea>
+        <textarea id="manualBugDescription" rows="5" placeholder="Describe what happened, steps to reproduce, or how the new feature/enhancement should work... (Tip: paste screenshots directly with Cmd+V)" style="width:100%;resize:vertical;"></textarea>
+      </div>
+      <div>
+        <label class="form-label" for="manualBugAttachments">Attachments (Screenshots, PDFs, Logs — optional, up to 5 files / 5 MB each)</label>
+        <input id="manualBugAttachments" type="file" multiple accept="image/*,.pdf,.txt,.log,.md,.json,.csv" onchange="handleManualBugFiles(this.files)" style="width:100%;font-size:12px;" />
+        <div id="manualBugAttachmentsList" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:12px;">
         <button type="button" class="secondary" onclick="closeManualBugModal()">Cancel</button>
@@ -9422,6 +9427,14 @@
               ${b.resolution_note ? ` • Note: ${escapeHtml(b.resolution_note)}` : ""}
             </div>
             ${descText ? `<div style="font-size:12.5px;color:var(--text);white-space:pre-wrap;line-height:1.45;padding:8px 10px;border-radius:7px;background:var(--surface-sub);border:1px solid var(--border);">${escapeHtml(descText)}</div>` : `<div style="font-size:12px;"><code>${escapeHtml(b.signature || "")}</code></div>`}
+            ${Array.isArray(b.attachments) && b.attachments.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">${b.attachments.map(att => {
+              const fn = String(att.filename || "file");
+              const url = `/api/bugs/attachment/${encodeURIComponent(b.id || "")}/${encodeURIComponent(fn)}`;
+              const isImg = String(att.content_type || "").startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(fn);
+              return isImg
+                ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;flex-direction:column;gap:3px;text-decoration:none;border:1px solid var(--border);border-radius:7px;padding:4px;background:var(--surface-sub);"><img src="${url}" alt="${escapeHtml(fn)}" style="max-height:72px;max-width:120px;border-radius:4px;object-fit:cover;" /><span style="font-size:10.5px;color:var(--link);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(fn)}</span></a>`
+                : `<a href="${url}" target="_blank" rel="noopener noreferrer" class="doc-link-pill">${uiIcon("file", true)} ${escapeHtml(fn)}</a>`;
+            }).join("")}</div>` : ""}
             ${b.ai_triage ? `<div class="md-preview" style="max-height:180px;font-size:12px;">${renderMarkdownToHtml(b.ai_triage)}</div>` : ""}
             ${latestSample ? `<details><summary style="cursor:pointer;font-size:11.5px;color:var(--link);">Sanitized Log Excerpt</summary><pre style="margin-top:6px;padding:8px;border-radius:6px;overflow-x:auto;font-size:11px;background:rgba(15,23,42,0.45);">${escapeHtml(latestSample)}</pre></details>` : ""}
           </div>
@@ -9435,6 +9448,59 @@
       });
     }
 
+    let PENDING_BUG_ATTACHMENTS = [];
+
+    function renderPendingBugAttachments() {
+      const box = document.getElementById("manualBugAttachmentsList");
+      if (!box) return;
+      if (!PENDING_BUG_ATTACHMENTS.length) {
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = PENDING_BUG_ATTACHMENTS.map((a, idx) => `
+        <span class="chip" style="display:inline-flex;align-items:center;gap:6px;">
+          <span>${escapeHtml(a.filename)}</span>
+          <button type="button" onclick="removePendingBugAttachment(${idx})" style="background:none;border:none;color:var(--muted);cursor:pointer;padding:0;font-size:12px;line-height:1;" title="Remove">✕</button>
+        </span>
+      `).join("");
+    }
+
+    function removePendingBugAttachment(idx) {
+      PENDING_BUG_ATTACHMENTS.splice(idx, 1);
+      renderPendingBugAttachments();
+    }
+
+    function handleManualBugFiles(fileList) {
+      if (!fileList || !fileList.length) return;
+      const files = Array.from(fileList);
+      for (const f of files) {
+        if (PENDING_BUG_ATTACHMENTS.length >= 5) {
+          notify("Max 5 attachments per ticket.");
+          break;
+        }
+        if (f.size > 5 * 1024 * 1024) {
+          notify(`Skipped ${f.name} (exceeds 5 MB limit).`);
+          continue;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || "");
+          const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+          if (b64) {
+            PENDING_BUG_ATTACHMENTS.push({
+              filename: f.name || `screenshot-${Date.now()}.png`,
+              content_type: f.type || "application/octet-stream",
+              data_base64: b64
+            });
+            renderPendingBugAttachments();
+          }
+        };
+        reader.readAsDataURL(f);
+      }
+      const inp = document.getElementById("manualBugAttachments");
+      if (inp) inp.value = "";
+    }
+
     function openManualBugModal() {
       const m = document.getElementById("manualBugModal");
       if (!m) return;
@@ -9442,7 +9508,17 @@
       document.getElementById("manualBugSeverity").value = "P2";
       document.getElementById("manualBugTitle").value = "";
       document.getElementById("manualBugDescription").value = "";
+      PENDING_BUG_ATTACHMENTS = [];
+      renderPendingBugAttachments();
       m.style.display = "flex";
+      m.onpaste = (ev) => {
+        const items = (ev.clipboardData && ev.clipboardData.items) ? Array.from(ev.clipboardData.items) : [];
+        const imgFiles = items.filter(it => it.kind === "file").map(it => it.getAsFile()).filter(Boolean);
+        if (imgFiles.length) {
+          handleManualBugFiles(imgFiles);
+          notify(`Attached ${imgFiles.length} pasted image(s).`);
+        }
+      };
       setTimeout(() => {
         const inp = document.getElementById("manualBugTitle");
         if (inp) inp.focus();
@@ -9470,13 +9546,22 @@
         const res = await apiFetch("/api/bugs/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ item_type, severity, component, title, description })
+          body: JSON.stringify({
+            item_type,
+            severity,
+            component,
+            title,
+            description,
+            attachments: PENDING_BUG_ATTACHMENTS
+          })
         });
         const data = await res.json();
         if (!data.ok) {
           alert(data.error || "Could not create report");
           return;
         }
+        PENDING_BUG_ATTACHMENTS = [];
+        renderPendingBugAttachments();
         closeManualBugModal();
         if (data.summary) renderBugsList(data.summary);
         notify(`Created ${data.bug.id} in bugs/`);

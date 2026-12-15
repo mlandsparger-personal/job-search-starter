@@ -388,6 +388,20 @@ def _render_bug_markdown(bug: dict) -> str:
     source_label = "Manual" if str(bug.get("source") or "log_auditor").lower() == "manual" else "Log Auditor"
     desc_txt = (bug.get("description") or "").strip()
     desc_section = f"## Description\n{desc_txt}\n\n" if desc_txt else ""
+    attachments = bug.get("attachments") or []
+    att_section = ""
+    if attachments:
+        att_lines = []
+        for att in attachments:
+            fn = str(att.get("filename") or "attachment")
+            rel = str(att.get("rel_path") or f"bugs/attachments/{bug.get('id', '')}/{fn}")
+            ct = str(att.get("content_type") or "")
+            local_rel = rel.removeprefix("bugs/")
+            if ct.startswith("image/") or fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+                att_lines.append(f"- **[{fn}]({local_rel})**\n\n  ![{fn}]({local_rel})")
+            else:
+                att_lines.append(f"- **[{fn}]({local_rel})** (`{att.get('size_bytes', 0)}` bytes)")
+        att_section = "## Attachments\n" + "\n".join(att_lines) + "\n\n"
     sig_section = (
         f"## Normalized Signature\n`{bug.get('signature', '')}`\n\n"
         if bug.get("signature")
@@ -412,6 +426,7 @@ def _render_bug_markdown(bug: dict) -> str:
         f"- **Total Occurrences:** `{bug.get('occurrences', 1)}`\n"
         f"- **Reopened Count:** `{bug.get('reopened_count', 0)}`\n\n"
         f"{desc_section}"
+        f"{att_section}"
         f"{sig_section}"
         f"{samples_section}"
         f"## Antigravity Triage Analysis\n"
@@ -780,12 +795,66 @@ def list_bugs_summary() -> dict:
     }
 
 
+_ALLOWED_ATTACHMENT_EXTS = {
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".txt", ".log", ".md", ".json", ".csv"
+}
+_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5 MB per file
+_MAX_ATTACHMENTS_PER_TICKET = 5
+
+
+def _save_bug_attachments(bug_id: str, attachments: Optional[List[dict]]) -> List[dict]:
+    """Decode and save base64 attachments safely under `bugs/attachments/<bug_id>/`."""
+    if not attachments or not isinstance(attachments, list):
+        return []
+    import base64
+    att_dir = BUGS_DIR / "attachments" / bug_id
+    saved: List[dict] = []
+    seen_names: set = set()
+    for idx, raw_att in enumerate(attachments[:_MAX_ATTACHMENTS_PER_TICKET], 1):
+        if not isinstance(raw_att, dict):
+            continue
+        raw_name = Path(str(raw_att.get("filename") or f"attachment-{idx}.png")).name
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(raw_name).stem).strip("._") or f"attachment-{idx}"
+        ext = Path(raw_name).suffix.lower()
+        if ext not in _ALLOWED_ATTACHMENT_EXTS:
+            continue
+        b64_data = str(raw_att.get("data_base64") or "").strip()
+        if "," in b64_data and b64_data.lower().startswith("data:"):
+            b64_data = b64_data.split(",", 1)[1]
+        if not b64_data:
+            continue
+        try:
+            raw_bytes = base64.b64decode(b64_data, validate=True)
+        except Exception:
+            continue
+        if not raw_bytes or len(raw_bytes) > _MAX_ATTACHMENT_BYTES:
+            continue
+        safe_name = f"{stem[:60]}{ext}"
+        if safe_name in seen_names:
+            safe_name = f"{stem[:54]}_{idx}{ext}"
+        seen_names.add(safe_name)
+        att_dir.mkdir(parents=True, exist_ok=True)
+        out_path = att_dir / safe_name
+        out_path.write_bytes(raw_bytes)
+        ct = str(raw_att.get("content_type") or "").strip()
+        if not ct:
+            ct = "image/png" if ext == ".png" else ("image/jpeg" if ext in (".jpg", ".jpeg") else "application/octet-stream")
+        saved.append({
+            "filename": safe_name,
+            "rel_path": f"bugs/attachments/{bug_id}/{safe_name}",
+            "content_type": ct,
+            "size_bytes": len(raw_bytes),
+        })
+    return saved
+
+
 def create_manual_bug(
     title: str,
     description: str,
     item_type: str = "bug",
     severity: str = "P2",
     component: str = "dashboard/index.html",
+    attachments: Optional[List[dict]] = None,
 ) -> dict:
     """Create a manually filed Bug or Enhancement report in `bugs/` and `bugs/bugs.json`."""
     clean_title = re.sub(r"\s+", " ", str(title or "")).strip()[:160]
@@ -809,6 +878,7 @@ def create_manual_bug(
     sig_id = hashlib.sha1(sig_seed.encode("utf-8", errors="ignore")).hexdigest()[:10]
     prefix = "ENH" if kind == "enhancement" else "BUG"
     bug_id = f"{prefix}-{date_part}-{slug_part}-{sig_id[:5]}"
+    saved_attachments = _save_bug_attachments(bug_id, attachments)
 
     manifest = _load_bugs_manifest()
     item = {
@@ -819,6 +889,7 @@ def create_manual_bug(
         "source": "manual",
         "title": clean_title,
         "description": clean_desc,
+        "attachments": saved_attachments,
         "status": "Open",
         "severity": sev,
         "component": comp,

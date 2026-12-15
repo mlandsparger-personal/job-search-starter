@@ -115,17 +115,40 @@ def _extract_meta_from_site(url: str) -> Tuple[str, str, str]:
         return "", "", ""
 
 
+_ATS_AND_MAILER_DOMAINS = (
+    "gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "aol.com", "protonmail.com",
+    "ashbyhq.com", "greenhouse.io", "greenhouse-mail.io", "lever.co", "workable.com", "workablemail.com",
+    "workday.com", "myworkday.com", "myworkdayjobs.com", "bamboohr.com", "smartrecruiters.com",
+    "linkedin.com", "indeed.com", "ziprecruiter.com", "paylocity.com", "icims.com", "jobvite.com",
+    "rippling.com", "paycomonline.net", "paycor.com", "recruitingbypaycor.com", "ultipro.com",
+    "ukg.com", "adp.com", "taleo.net", "successfactors.com", "dayforce.com", "ceridian.com",
+    "breezy-mail.com", "breezy.hr", "applytojob.com", "jazz.co", "jazzhr.com", "trinethire.com",
+    "recruitee.com", "bamboohr.co.uk", "jobscore.com", "hirebridge.com", "applicantpro.com",
+    "clearcompany.com", "jobdiva.com", "bullhorn.com", "comeet-notifications.com", "sendgrid.net",
+)
+
+
+def _is_ats_or_mailer_domain(dom: str) -> bool:
+    d = (dom or "").strip().lower().lstrip(".")
+    if not d:
+        return True
+    if any(d == bad or d.endswith("." + bad) for bad in _ATS_AND_MAILER_DOMAINS):
+        return True
+    first_lbl = d.split(".", 1)[0]
+    if first_lbl in ("mail", "email", "mg", "mailer", "notifications", "notify", "noreply", "bounce", "em", "trk"):
+        return True
+    return False
+
+
 def _infer_website_from_contacts(contacts: Optional[List[str]]) -> str:
-    free_domains = {
-        "gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com",
-        "ashbyhq.com", "greenhouse.io", "lever.co", "workable.com", "workday.com",
-        "myworkdayjobs.com", "bamboohr.com", "smartrecruiters.com", "linkedin.com",
-    }
     for c in contacts or []:
-        m = re.search(r"@([a-z0-9.-]+\.[a-z]{2,})", str(c or "").lower())
+        low_c = str(c or "").lower()
+        if any(nr in low_c for nr in ("noreply", "no-reply", "do-not-reply", "donotreply", "do_not_reply")):
+            continue
+        m = re.search(r"@([a-z0-9.-]+\.[a-z]{2,})", low_c)
         if m:
             dom = m.group(1).strip(".")
-            if dom and dom not in free_domains and not any(dom.endswith("." + fd) for fd in free_domains):
+            if dom and not _is_ats_or_mailer_domain(dom):
                 return f"https://www.{dom}"
     return ""
 
@@ -179,7 +202,21 @@ def _search_web_company(
     if not company:
         return info
 
-    # 1. Query DuckDuckGo HTML search for snippets + website discovery
+    # 1. Verify known_website isn't an ATS/mailer domain; if it returns a live title, keep it
+    if info["website"]:
+        host_known = urllib.parse.urlparse(str(info["website"])).netloc.lower().removeprefix("www.")
+        if _is_ats_or_mailer_domain(host_known):
+            info["website"] = ""
+        else:
+            t, d, ex = _extract_meta_from_site(str(info["website"]))
+            if t and (d or ex):
+                info["site_title"] = t
+                info["site_description"] = d
+                info["site_excerpt"] = ex
+            else:
+                info["website"] = ""
+
+    # 2. Query DuckDuckGo HTML search for snippets + website discovery
     query = urllib.parse.quote(f'"{company}" company product software')
     ddg_url = f"https://html.duckduckgo.com/html/?q={query}"
     try:
@@ -269,7 +306,7 @@ def _extract_contacts(timeline_events: Optional[List[dict]]) -> List[str]:
         if not sender:
             continue
         low = sender.lower()
-        if any(nr in low for nr in ("noreply", "no-reply", "donotreply", "jobs-noreply", "linkedin.com", "ashbyhq.com", "greenhouse.io")):
+        if any(nr in low for nr in ("noreply", "no-reply", "do-not-reply", "do_not_reply", "donotreply", "jobs-noreply", "linkedin.com", "ashbyhq.com", "greenhouse.io", "paylocity.com", "icims.com", "workablemail.com", "workday.com")):
             continue
         if sender not in seen:
             seen.add(sender)

@@ -3376,6 +3376,11 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                     item_type="enhancement",
                     severity="P3",
                     component="dashboard/index.html",
+                    attachments=[{
+                        "filename": "../evil/screenshot.png",
+                        "content_type": "image/png",
+                        "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                    }],
                 )
                 self.assertTrue(res["ok"])
                 item = res["bug"]
@@ -3383,11 +3388,16 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 self.assertEqual(item["kind"], "enhancement")
                 self.assertEqual(item["source"], "manual")
                 self.assertEqual(res["summary"]["open_count"], 1)
+                self.assertEqual(len(item["attachments"]), 1)
+                self.assertEqual(item["attachments"][0]["filename"], "screenshot.png")
+                self.assertTrue((tmp_bugs / "attachments" / item["id"] / "screenshot.png").is_file())
                 md_file = tmp_bugs / item["filename"]
                 self.assertTrue(md_file.exists())
                 md_text = md_file.read_text(encoding="utf-8")
                 self.assertIn("[Enhancement]", md_text)
                 self.assertIn("Pressing Ctrl+Shift+D", md_text)
+                self.assertIn("## Attachments", md_text)
+                self.assertIn("screenshot.png", md_text)
                 readme_text = (tmp_bugs / "README.md").read_text(encoding="utf-8")
                 self.assertIn(item["id"], readme_text)
                 self.assertIn("`Enhancement`", readme_text)
@@ -3395,6 +3405,16 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
                 upd = log_auditor.update_bug_status(item["id"], "Fixed", "Implemented shortcut")
                 self.assertTrue(upd["ok"])
                 self.assertEqual(upd["summary"]["open_count"], 0)
+
+        import company_researcher as _cr
+        self.assertEqual(
+            _cr._infer_website_from_contacts(["FlavorCloud <do-not-reply@mail.paylocity.com>"]),
+            "",
+        )
+        self.assertEqual(
+            _cr._infer_website_from_contacts(["Recruiter <alex@stellic.com>"]),
+            "https://www.stellic.com",
+        )
 
 
 if __name__ == "__main__":
