@@ -3693,21 +3693,24 @@ def run_github_backup(commit_prefix: str = "Auto-backup") -> dict:
                 ["git", "-C", str(ROOT_DIR), "add", "."],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=30,
                 check=True,
             )
             commit_msg = f"{commit_prefix}: sync job applications, timelines & reports ({ts_str})"
-            subprocess.run(
+            commit_proc = subprocess.run(
                 ["git", "-C", str(ROOT_DIR), "commit", "-m", commit_msg],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=90,
             )
+            if commit_proc.returncode != 0 and "nothing to commit" not in (commit_proc.stdout + commit_proc.stderr).lower():
+                err_detail = (commit_proc.stderr or commit_proc.stdout or "").strip()[:160]
+                raise RuntimeError(f"git commit failed (exit {commit_proc.returncode}): {err_detail}")
             push_proc = subprocess.run(
                 ["git", "-C", str(ROOT_DIR), "push", "origin", "main"],
                 capture_output=True,
                 text=True,
-                timeout=35,
+                timeout=60,
             )
             result = {
                 "ok": push_proc.returncode == 0,
