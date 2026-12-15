@@ -46,8 +46,19 @@ BOOKING_DOMAINS = (
     "hubspot.com/meetings",
     "greenhouse.io/schedule",
     "my.greenhouse.io",
-    "ashbyhq.com",
+    "you.ashbyhq.com/meeting",
+    "ashbyhq.com/schedule",
+    "ashbyhq.com/meeting",
     "outlook.office365.com/owa/calendar",
+)
+
+NON_SCHEDULING_URL_CUES = (
+    "/consent",
+    "/opt-out",
+    "/optout",
+    "/unsubscribe",
+    "/privacy",
+    "/terms",
 )
 
 MEETING_JOIN_DOMAINS = (
@@ -95,7 +106,15 @@ def _extract_interviewer_from_body(body: str) -> str:
     )
     if not m:
         return ""
-    return re.sub(r"\s+", " ", m.group(1)).strip(" ,.")
+    name_clean = re.sub(
+        r"\s+\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun|"
+        r"January|February|March|April|May|June|July|August|September|October|November|December|"
+        r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b.*$",
+        "",
+        re.sub(r"\s+", " ", m.group(1)),
+        flags=re.IGNORECASE,
+    )
+    return name_clean.strip(" ,.")
 
 
 def _safe_zoneinfo(tz_name: str) -> datetime.tzinfo:
@@ -350,6 +369,8 @@ def extract_scheduling_links(text: str) -> List[str]:
     for u in urls:
         clean_u = u.rstrip(".,;:!?")
         low = clean_u.lower()
+        if any(cue in low for cue in NON_SCHEDULING_URL_CUES):
+            continue
         if any(dom in low for dom in BOOKING_DOMAINS) or any(
             kw in low for kw in ("/schedule", "/booking", "/interview", "/calendar", "calendly")
         ):
@@ -361,6 +382,13 @@ def extract_scheduling_links(text: str) -> List[str]:
 def detect_availability_request(text: str) -> bool:
     """Return True if the email asks the candidate to send available times/dates."""
     low = (text or "").lower()
+    # Ignore past-tense thank-you acknowledgements (e.g. "Thank you for sharing your availability...")
+    low = re.sub(
+        r"(?:thank(?:s|\s+you)\s+for\s+(?:sharing|sending|providing|submitting)\s+your\s+availability"
+        r"|received\s+your\s+availability|got\s+your\s+availability)",
+        "",
+        low,
+    )
     phrases = (
         "availability",
         "available times",
@@ -817,9 +845,9 @@ def process_interview_email_for_app(
     scheduling_links = extract_scheduling_links(f"{subject}\n{body}")
     meeting_join_links = _extract_meeting_join_links(f"{subject}\n{body}")
     explicit_avail_req = detect_availability_request(f"{subject}\n{body}")
-    body_low = (body or "").lower()
+    combined_low = f"{subject or ''}\n{body or ''}".lower()
     has_confirmation_cue = any(
-        p in body_low
+        p in combined_low
         for p in (
             "you are confirmed",
             "confirmed for a",
@@ -829,10 +857,23 @@ def process_interview_email_for_app(
             "*schedule:*",
             "has been scheduled",
             "is scheduled for",
+            "we're scheduled",
+            "we are scheduled",
+            "scheduled to meet",
+            "scheduled, ",
+            "you are invited",
+            "you're invited",
+            "this is a zoom meeting",
+            "join zoom meeting",
+            "meeting id:",
             "invitation:",
         )
     )
-    is_confirmation_email = has_confirmation_cue and not explicit_avail_req
+    extracted_dt_preview = _extract_confirmed_datetime(subject, body)
+    is_confirmation_email = (
+        (has_confirmation_cue or (bool(meeting_join_links) and bool(extracted_dt_preview)))
+        and not explicit_avail_req
+    )
     asks_availability = explicit_avail_req or (
         len(scheduling_links) == 0 and len(meeting_join_links) == 0 and not has_confirmation_cue
     )
@@ -931,6 +972,11 @@ def process_interview_email_for_app(
         sync_interview_action_summary(app)
     elif is_confirmation_email:
         confirmed_dt = _extract_confirmed_datetime(subject, body) or existing_scheduled or "Confirmed (see invite)"
+
+        def _dt_start_key(dt_str: str) -> str:
+            m_k = re.match(r"^([^@]+@\s*\d{1,2}:\d{2}\s*(?:AM|PM))", (dt_str or "").strip(), re.IGNORECASE)
+            return re.sub(r"\s+", " ", m_k.group(1)).lower() if m_k else (dt_str or "").strip().lower()
+
         target_round = None
         for r in reversed(rounds):
             if (r.get("status") or "").lower() in ("needs scheduling", "action required", "on hold"):
@@ -944,11 +990,14 @@ def process_interview_email_for_app(
                 and latest_r.get("meeting_link")
                 and latest_r.get("meeting_link") != meeting_join_links[0]
             )
+            prev_dt = (latest_r.get("scheduled_datetime") or "") if latest_r else ""
+            same_start_slot = bool(prev_dt and confirmed_dt and _dt_start_key(prev_dt) == _dt_start_key(confirmed_dt))
             diff_dt = bool(
                 latest_r
                 and confirmed_dt
-                and latest_r.get("scheduled_datetime")
-                and latest_r.get("scheduled_datetime") != confirmed_dt
+                and prev_dt
+                and not same_start_slot
+                and prev_dt != confirmed_dt
             )
             if latest_r is None or (latest_r.get("status") or "").lower() == "completed" or diff_meeting or diff_dt:
                 new_num = len(rounds) + 1
@@ -964,7 +1013,10 @@ def process_interview_email_for_app(
 
         if target_round is not None:
             target_round["status"] = "Scheduled"
-            target_round["scheduled_datetime"] = confirmed_dt
+            prev_round_dt = (target_round.get("scheduled_datetime") or "").strip()
+            # Keep the richer time-range string (e.g. "11:45 AM - 12:15 PM MT") when two emails confirm the same start slot
+            if not (prev_round_dt and len(prev_round_dt) > len(confirmed_dt) and _dt_start_key(prev_round_dt) == _dt_start_key(confirmed_dt)):
+                target_round["scheduled_datetime"] = confirmed_dt
             if meeting_join_links:
                 target_round["meeting_link"] = meeting_join_links[0]
                 target_round["format"] = fmt_str

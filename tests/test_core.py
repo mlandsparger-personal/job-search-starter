@@ -3328,6 +3328,23 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             )
         )
 
+    def test_interview_engine_ashby_consent_link_and_confirmation_merge(self) -> None:
+        # Ashby recording opt-out consent link must NOT be treated as a scheduling link
+        consent_body = (
+            "Hi Alex, Thank you for sharing your availability for an initial call. "
+            "We're scheduled to meet on Wed, Dec 16, 2026 at 11:45 AM MST. "
+            "If you'd rather not be recorded, opt out here: https://you.ashbyhq.com/consent/abc123"
+        )
+        self.assertEqual(interview_engine.extract_scheduling_links(consent_body), [])
+        self.assertFalse(interview_engine.detect_availability_request(consent_body))
+        # Genuine Ashby meeting booking link IS still extracted
+        booking_body = "Please share your availability via https://you.ashbyhq.com/meeting/xyz999/"
+        self.assertEqual(
+            interview_engine.extract_scheduling_links(booking_body),
+            ["https://you.ashbyhq.com/meeting/xyz999/"],
+        )
+        self.assertTrue(interview_engine.detect_availability_request(booking_body))
+
 
 if __name__ == "__main__":
     unittest.main()

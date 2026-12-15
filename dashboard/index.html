@@ -4768,11 +4768,15 @@
         return;
       }
 
-      apps = [...apps].sort((a, b) => {
-        const aClosed = ["rejected", "archived"].includes((a.status || "").toLowerCase()) ? 1 : 0;
-        const bClosed = ["rejected", "archived"].includes((b.status || "").toLowerCase()) ? 1 : 0;
-        return aClosed - bClosed;
-      });
+      const sidebarStatusRank = (app) => {
+        const st = (app.status || "").toLowerCase().trim();
+        if (st === "offer") return 0;
+        if (st === "interviewing" || st === "interviewing / offer") return 1;
+        if (st === "recruiter screen") return 2;
+        if (["rejected", "archived"].includes(st)) return 4;
+        return 3;
+      };
+      apps = [...apps].sort((a, b) => sidebarStatusRank(a) - sidebarStatusRank(b));
 
       const isDemo = new URLSearchParams(window.location.search).get("demo") === "1" || new URLSearchParams(window.location.search).get("sanitize") === "1";
       apps.forEach((app, idx) => {
