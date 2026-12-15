@@ -633,10 +633,11 @@ def send_bug_audit_slack_notification(audit_result: dict, force: bool = False) -
     reopened_bugs = list(res.get("reopened_bugs") or [])
     all_bugs = list(summary.get("bugs") or [])
     open_p12 = [b for b in all_bugs if b.get("status") in ("Open", "Triaged") and b.get("severity") in ("P1", "P2")]
+    open_manual = [b for b in all_bugs if b.get("status") in ("Open", "Triaged") and b.get("source") == "manual"]
 
-    has_findings = bool(new_bugs or reopened_bugs or open_p12)
+    has_findings = bool(new_bugs or reopened_bugs or open_p12 or open_manual)
     if not force and not has_findings:
-        return {"ok": True, "skipped": True, "reason": "No new, reopened, or open P1/P2 bugs detected."}
+        return {"ok": True, "skipped": True, "reason": "No new, reopened, manual, or open P1/P2 items detected."}
 
     base_url = get_dashboard_base_url()
     bugs_url = _slack_safe_url(f"{base_url}/?view=help") or "http://localhost:8080/?view=help"
@@ -673,7 +674,7 @@ def send_bug_audit_slack_notification(audit_result: dict, force: bool = False) -
 
     display_list: List[dict] = []
     seen_ids = set()
-    for item in new_bugs + reopened_bugs + open_p12:
+    for item in new_bugs + reopened_bugs + open_manual + open_p12:
         bid = str(item.get("id") or "")
         if bid and bid not in seen_ids:
             seen_ids.add(bid)

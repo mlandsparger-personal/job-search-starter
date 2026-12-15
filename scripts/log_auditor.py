@@ -384,9 +384,25 @@ def _render_bug_markdown(bug: dict) -> str:
     sample_block = "\n\n".join(f"```text\n{s}\n```" for s in samples[-5:]) if samples else "_No excerpt captured._"
     triage_txt = (bug.get("ai_triage") or "").strip() or _default_triage_text(bug)
     res_note = (bug.get("resolution_note") or "").strip() or "_None logged yet._"
+    kind_label = "Enhancement" if str(bug.get("kind") or "bug").lower() == "enhancement" else "Bug"
+    source_label = "Manual" if str(bug.get("source") or "log_auditor").lower() == "manual" else "Log Auditor"
+    desc_txt = (bug.get("description") or "").strip()
+    desc_section = f"## Description\n{desc_txt}\n\n" if desc_txt else ""
+    sig_section = (
+        f"## Normalized Signature\n`{bug.get('signature', '')}`\n\n"
+        if bug.get("signature")
+        else ""
+    )
+    samples_section = (
+        f"## Sanitized Log Excerpts (Latest {min(5, len(samples))})\n{sample_block}\n\n"
+        if samples or source_label != "Manual"
+        else ""
+    )
     return (
-        f"# [{bug.get('severity', 'P3')}] {bug.get('title', bug.get('id', 'Bug'))}\n\n"
-        f"- **Bug ID:** `{bug.get('id', '')}`\n"
+        f"# [{bug.get('severity', 'P3')}] [{kind_label}] {bug.get('title', bug.get('id', 'Bug'))}\n\n"
+        f"- **ID:** `{bug.get('id', '')}`\n"
+        f"- **Type:** `{kind_label}`\n"
+        f"- **Source:** `{source_label}`\n"
         f"- **Signature Hash:** `{bug.get('sig_id', '')}`\n"
         f"- **Status:** `{bug.get('status', 'Open')}`\n"
         f"- **Severity:** `{bug.get('severity', 'P3')}`\n"
@@ -395,10 +411,9 @@ def _render_bug_markdown(bug: dict) -> str:
         f"- **Last Seen:** `{bug.get('last_seen', '')}`\n"
         f"- **Total Occurrences:** `{bug.get('occurrences', 1)}`\n"
         f"- **Reopened Count:** `{bug.get('reopened_count', 0)}`\n\n"
-        f"## Normalized Signature\n"
-        f"`{bug.get('signature', '')}`\n\n"
-        f"## Sanitized Log Excerpts (Latest {min(5, len(samples))})\n"
-        f"{sample_block}\n\n"
+        f"{desc_section}"
+        f"{sig_section}"
+        f"{samples_section}"
         f"## Antigravity Triage Analysis\n"
         f"{triage_txt}\n\n"
         f"## Resolution Notes\n"
@@ -428,23 +443,24 @@ def _render_bugs_index(manifest: dict) -> str:
     for b in bugs:
         fname = b.get("filename") or f"{b.get('id', 'BUG')}.md"
         title_clean = str(b.get("title") or "").replace("|", "\\|")
+        kind_lbl = "Enhancement" if str(b.get("kind") or "bug").lower() == "enhancement" else "Bug"
         rows.append(
-            f"| [{b.get('id')}]({fname}) | `{b.get('status')}` | `{b.get('severity')}` | "
+            f"| [{b.get('id')}]({fname}) | `{kind_lbl}` | `{b.get('status')}` | `{b.get('severity')}` | "
             f"`{b.get('occurrences', 1)}` | `{b.get('component', '')}` | "
             f"`{str(b.get('last_seen') or '')[:16]}` | {title_clean} |"
         )
     table_md = (
         "\n".join(rows)
         if rows
-        else "| _None_ | - | - | 0 | - | - | No bugs recorded yet. |"
+        else "| _None_ | - | - | - | 0 | - | - | No bugs or enhancements recorded yet. |"
     )
     return (
-        "# Automated Bug & Log Audit Tracker\n\n"
+        "# Automated Bug & Enhancement Tracker\n\n"
         f"- **Last Audit Run:** `{manifest.get('last_run_at') or 'Never'}`\n"
-        f"- **Open / Triaged Bugs:** `{len(open_bugs)}` (`P1`: {p1_open}, `P2`: {p2_open}, `P3`: {p3_open})\n"
-        f"- **Total Tracked Signatures:** `{len(bugs)}`\n\n"
-        "| Bug ID | Status | Severity | Hits | Component | Last Seen | Summary |\n"
-        "| :--- | :--- | :--- | ---: | :--- | :--- | :--- |\n"
+        f"- **Open / Triaged Items:** `{len(open_bugs)}` (`P1`: {p1_open}, `P2`: {p2_open}, `P3`: {p3_open})\n"
+        f"- **Total Tracked Reports:** `{len(bugs)}`\n\n"
+        "| ID | Type | Status | Severity | Hits | Component | Last Seen | Summary |\n"
+        "| :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- |\n"
         f"{table_md}\n"
     )
 
@@ -762,6 +778,67 @@ def list_bugs_summary() -> dict:
         "total_count": len(bugs),
         "bugs": bugs,
     }
+
+
+def create_manual_bug(
+    title: str,
+    description: str,
+    item_type: str = "bug",
+    severity: str = "P2",
+    component: str = "dashboard/index.html",
+) -> dict:
+    """Create a manually filed Bug or Enhancement report in `bugs/` and `bugs/bugs.json`."""
+    clean_title = re.sub(r"\s+", " ", str(title or "")).strip()[:160]
+    clean_desc = str(description or "").strip()[:6000]
+    if not clean_title:
+        return {"ok": False, "error": "Title is required."}
+    if not clean_desc:
+        return {"ok": False, "error": "Description is required."}
+
+    kind = "enhancement" if str(item_type or "").strip().lower() in ("enhancement", "feature", "enh") else "bug"
+    sev = str(severity or "P2").strip().upper()
+    if sev not in ("P1", "P2", "P3"):
+        sev = "P2"
+    comp = re.sub(r"\s+", " ", str(component or "dashboard/index.html")).strip()[:120] or "dashboard/index.html"
+
+    now_dt = datetime.datetime.now(datetime.timezone.utc).astimezone()
+    now_str = now_dt.isoformat(timespec="seconds")
+    date_part = now_dt.strftime("%Y-%m-%d")
+    slug_part = re.sub(r"[^a-z0-9]+", "-", clean_title.lower()).strip("-")[:28] or kind
+    sig_seed = f"manual:{kind}:{clean_title}:{now_str}"
+    sig_id = hashlib.sha1(sig_seed.encode("utf-8", errors="ignore")).hexdigest()[:10]
+    prefix = "ENH" if kind == "enhancement" else "BUG"
+    bug_id = f"{prefix}-{date_part}-{slug_part}-{sig_id[:5]}"
+
+    manifest = _load_bugs_manifest()
+    item = {
+        "id": bug_id,
+        "filename": f"{bug_id}.md",
+        "sig_id": sig_id,
+        "kind": kind,
+        "source": "manual",
+        "title": clean_title,
+        "description": clean_desc,
+        "status": "Open",
+        "severity": sev,
+        "component": comp,
+        "signature": f"[Manual {kind.title()}] {clean_title}",
+        "first_seen": now_str,
+        "last_seen": now_str,
+        "occurrences": 1,
+        "reopened_count": 0,
+        "samples": [],
+        "ai_triage": (
+            f"- **Classification:** `manual_{kind}`\n"
+            f"- **Summary:** User-filed {kind} targeting `{comp}` — ready for AI review, planning, and implementation."
+        ),
+        "ai_triaged": False,
+        "resolution_note": "",
+    }
+    manifest.setdefault("bugs", []).append(item)
+    manifest["bugs"] = _sorted_bugs(list(manifest.get("bugs") or []))
+    _write_bug_files(manifest)
+    return {"ok": True, "bug": item, "summary": list_bugs_summary()}
 
 
 def update_bug_status(bug_id: str, new_status: str, resolution_note: str = "") -> dict:

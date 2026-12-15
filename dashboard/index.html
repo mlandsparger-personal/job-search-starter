@@ -3205,6 +3205,7 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" id="btnOpenManualBugModal" class="secondary" onclick="openManualBugModal()">+ New Bug / Enhancement</button>
             <button class="secondary" id="btnScanBugsQuick" onclick="scanBugsNow(false)">Quick Scan (No AI)</button>
             <button id="btnScanBugsAi" onclick="scanBugsNow(true)">Scan Logs &amp; Triage Now</button>
           </div>
@@ -4078,6 +4079,62 @@
 
       <div id="appProgressFooter" style="display:none;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:12px;">
         <button type="button" id="btnCloseAppProgressModal" class="secondary" onclick="closeAppProgressModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: MANUAL BUG / ENHANCEMENT REPORT MODAL -->
+  <div id="manualBugModal" class="modal-backdrop" style="display:none;z-index:125;" role="dialog" aria-modal="true" aria-labelledby="manualBugModalTitle" onclick="if(event.target===this) closeManualBugModal();">
+    <div class="modal-card" style="max-width:580px;">
+      <div class="modal-header">
+        <div>
+          <h2 id="manualBugModalTitle" style="margin:0;">Log Bug or Enhancement</h2>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">Creates a tracked Markdown report in <code>bugs/</code>, included in scheduled Slack digests and AI fix sessions.</div>
+        </div>
+        <button type="button" class="secondary" onclick="closeManualBugModal()">✕</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <label class="form-label" for="manualBugType">Type</label>
+          <select id="manualBugType" style="width:100%;">
+            <option value="bug">Bug Report</option>
+            <option value="enhancement">Feature Enhancement</option>
+          </select>
+        </div>
+        <div>
+          <label class="form-label" for="manualBugSeverity">Priority / Severity</label>
+          <select id="manualBugSeverity" style="width:100%;">
+            <option value="P1">P1 — Critical / Blocking</option>
+            <option value="P2" selected>P2 — Normal</option>
+            <option value="P3">P3 — Low / Nice-to-have</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="form-label" for="manualBugComponent">Component / Area</label>
+        <input id="manualBugComponent" list="manualBugComponentOptions" placeholder="e.g. dashboard/index.html, scripts/passion_scout.py" value="dashboard/index.html" style="width:100%;" />
+        <datalist id="manualBugComponentOptions">
+          <option value="dashboard/index.html"></option>
+          <option value="dashboard/server.py"></option>
+          <option value="scripts/passion_scout.py"></option>
+          <option value="scripts/interview_engine.py"></option>
+          <option value="scripts/resume_tailor.py"></option>
+          <option value="scripts/gmail_sync.py"></option>
+          <option value="scripts/company_researcher.py"></option>
+          <option value="General / Feature"></option>
+        </datalist>
+      </div>
+      <div>
+        <label class="form-label" for="manualBugTitle">Title *</label>
+        <input id="manualBugTitle" placeholder="Short summary of the bug or enhancement" style="width:100%;" />
+      </div>
+      <div>
+        <label class="form-label" for="manualBugDescription">Description / Desired Behavior *</label>
+        <textarea id="manualBugDescription" rows="5" placeholder="Describe what happened, steps to reproduce, or how the new feature/enhancement should work..." style="width:100%;resize:vertical;"></textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:12px;">
+        <button type="button" class="secondary" onclick="closeManualBugModal()">Cancel</button>
+        <button type="button" id="btnSubmitManualBug" onclick="submitManualBug()">Create Report in bugs/</button>
       </div>
     </div>
   </div>
@@ -9326,11 +9383,19 @@
       list.innerHTML = bugs.map(b => {
         const sev = String(b.severity || "P3");
         const st = String(b.status || "Open");
+        const kind = String(b.kind || "bug").toLowerCase();
+        const isEnh = kind === "enhancement";
+        const isManual = String(b.source || "").toLowerCase() === "manual";
         const isActive = st === "Open" || st === "Triaged";
         const sevClass = sev === "P1" ? "danger" : (sev === "P2" ? "warn" : "blue");
         const stClass = isActive ? "warn" : (st === "Fixed" ? "good" : "blue");
+        const kindBadge = isEnh
+          ? `<span class="badge purple">Enhancement</span>`
+          : (isManual ? `<span class="badge blue">Bug</span>` : "");
+        const sourceChip = isManual ? `<span class="chip">Manual</span>` : "";
         const samples = Array.isArray(b.samples) ? b.samples : [];
         const latestSample = samples.length ? samples[samples.length - 1] : "";
+        const descText = String(b.description || "").trim();
         const bidAttr = escapeHtml(b.id || "");
         const actionBtns = isActive
           ? `<button type="button" class="chip" data-bug-action="Fixed" data-bug-id="${bidAttr}">Mark Fixed</button><button type="button" class="chip" data-bug-action="Ignored" data-bug-id="${bidAttr}">Ignore</button>`
@@ -9340,9 +9405,11 @@
             <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span class="badge ${sevClass}">${escapeHtml(sev)}</span>
+                ${kindBadge}
                 <span class="badge ${stClass}">${escapeHtml(st)}</span>
                 <strong style="font-size:13px;">${escapeHtml(b.title || b.id || "Logged Error")}</strong>
-                <span class="chip">${escapeHtml(b.occurrences || 1)}x</span>
+                ${sourceChip}
+                ${!isManual ? `<span class="chip">${escapeHtml(b.occurrences || 1)}x</span>` : ""}
                 ${b.component ? `<span class="chip">${escapeHtml(b.component)}</span>` : ""}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -9351,10 +9418,10 @@
               </div>
             </div>
             <div style="font-size:11.5px;color:var(--muted);">
-              First seen: ${escapeHtml(b.first_seen || "—")} • Last seen: ${escapeHtml(b.last_seen || "—")}
+              ${isManual ? `Logged: ${escapeHtml(b.first_seen || "—")}` : `First seen: ${escapeHtml(b.first_seen || "—")} • Last seen: ${escapeHtml(b.last_seen || "—")}`}
               ${b.resolution_note ? ` • Note: ${escapeHtml(b.resolution_note)}` : ""}
             </div>
-            <div style="font-size:12px;"><code>${escapeHtml(b.signature || "")}</code></div>
+            ${descText ? `<div style="font-size:12.5px;color:var(--text);white-space:pre-wrap;line-height:1.45;padding:8px 10px;border-radius:7px;background:var(--surface-sub);border:1px solid var(--border);">${escapeHtml(descText)}</div>` : `<div style="font-size:12px;"><code>${escapeHtml(b.signature || "")}</code></div>`}
             ${b.ai_triage ? `<div class="md-preview" style="max-height:180px;font-size:12px;">${renderMarkdownToHtml(b.ai_triage)}</div>` : ""}
             ${latestSample ? `<details><summary style="cursor:pointer;font-size:11.5px;color:var(--link);">Sanitized Log Excerpt</summary><pre style="margin-top:6px;padding:8px;border-radius:6px;overflow-x:auto;font-size:11px;background:rgba(15,23,42,0.45);">${escapeHtml(latestSample)}</pre></details>` : ""}
           </div>
@@ -9366,6 +9433,58 @@
           updateBugStatusUi(btn.dataset.bugId || "", btn.dataset.bugAction || "");
         };
       });
+    }
+
+    function openManualBugModal() {
+      const m = document.getElementById("manualBugModal");
+      if (!m) return;
+      document.getElementById("manualBugType").value = "bug";
+      document.getElementById("manualBugSeverity").value = "P2";
+      document.getElementById("manualBugTitle").value = "";
+      document.getElementById("manualBugDescription").value = "";
+      m.style.display = "flex";
+      setTimeout(() => {
+        const inp = document.getElementById("manualBugTitle");
+        if (inp) inp.focus();
+      }, 40);
+    }
+
+    function closeManualBugModal() {
+      const m = document.getElementById("manualBugModal");
+      if (m) m.style.display = "none";
+    }
+
+    async function submitManualBug() {
+      const item_type = (document.getElementById("manualBugType") || {}).value || "bug";
+      const severity = (document.getElementById("manualBugSeverity") || {}).value || "P2";
+      const component = ((document.getElementById("manualBugComponent") || {}).value || "").trim() || "dashboard/index.html";
+      const title = ((document.getElementById("manualBugTitle") || {}).value || "").trim();
+      const description = ((document.getElementById("manualBugDescription") || {}).value || "").trim();
+      if (!title || !description) {
+        alert("Please enter both a Title and Description.");
+        return;
+      }
+      const btn = document.getElementById("btnSubmitManualBug");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/bugs/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item_type, severity, component, title, description })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert(data.error || "Could not create report");
+          return;
+        }
+        closeManualBugModal();
+        if (data.summary) renderBugsList(data.summary);
+        notify(`Created ${data.bug.id} in bugs/`);
+      } catch (e) {
+        alert("Error creating bug/enhancement report: " + e);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function loadBugsAuditor() {

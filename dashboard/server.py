@@ -105,6 +105,7 @@ from passion_scout import (  # noqa: E402
 )
 from log_auditor import (  # noqa: E402
     _load_audit_state,
+    create_manual_bug,
     list_bugs_summary,
     scan_server_logs,
     update_bug_status,
@@ -1597,6 +1598,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     bug_id=str(body.get("bug_id") or ""),
                     new_status=str(body.get("status") or ""),
                     resolution_note=str(body.get("note") or ""),
+                )
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/bugs/create":
+                res = create_manual_bug(
+                    title=str(body.get("title") or ""),
+                    description=str(body.get("description") or ""),
+                    item_type=str(body.get("item_type") or "bug"),
+                    severity=str(body.get("severity") or "P2"),
+                    component=str(body.get("component") or "dashboard/index.html"),
                 )
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return

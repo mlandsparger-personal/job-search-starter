@@ -3362,6 +3362,40 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "",
         )
 
+    def test_manual_bug_and_enhancement_creation_persists_to_bugs_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_bugs = Path(td) / "bugs"
+            with (
+                mock.patch.object(log_auditor, "BUGS_DIR", tmp_bugs),
+                mock.patch.object(log_auditor, "BUGS_MANIFEST_PATH", tmp_bugs / "bugs.json"),
+                mock.patch.object(log_auditor, "BUGS_INDEX_PATH", tmp_bugs / "README.md"),
+            ):
+                res = log_auditor.create_manual_bug(
+                    title="Add dark mode toggle shortcut",
+                    description="Pressing Ctrl+Shift+D should toggle dark mode cleanly.",
+                    item_type="enhancement",
+                    severity="P3",
+                    component="dashboard/index.html",
+                )
+                self.assertTrue(res["ok"])
+                item = res["bug"]
+                self.assertTrue(item["id"].startswith("ENH-"))
+                self.assertEqual(item["kind"], "enhancement")
+                self.assertEqual(item["source"], "manual")
+                self.assertEqual(res["summary"]["open_count"], 1)
+                md_file = tmp_bugs / item["filename"]
+                self.assertTrue(md_file.exists())
+                md_text = md_file.read_text(encoding="utf-8")
+                self.assertIn("[Enhancement]", md_text)
+                self.assertIn("Pressing Ctrl+Shift+D", md_text)
+                readme_text = (tmp_bugs / "README.md").read_text(encoding="utf-8")
+                self.assertIn(item["id"], readme_text)
+                self.assertIn("`Enhancement`", readme_text)
+
+                upd = log_auditor.update_bug_status(item["id"], "Fixed", "Implemented shortcut")
+                self.assertTrue(upd["ok"])
+                self.assertEqual(upd["summary"]["open_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
