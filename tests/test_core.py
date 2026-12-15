@@ -3345,6 +3345,23 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         )
         self.assertTrue(interview_engine.detect_availability_request(booking_body))
 
+        # Gmail emoji reaction emails must NOT classify as interview or parse quoted reply dates
+        emoji_body = (
+            "👍 Recruiter reacted via Gmail "
+            "<https://www.google.com/gmail/about/?utm_campaign=emojireactionemail#app> "
+            "On Tue, Dec 15, 2026 at 10:23 AM Candidate <cand@example.org> wrote: > Confirmed!"
+        )
+        import gmail_sync as _gmail_sync
+        self.assertEqual(
+            _gmail_sync.classify_email("Re: Acme: Scheduled, Initial Call", "Recruiter <r@acme.com>", emoji_body),
+            "correspondence",
+        )
+        self.assertTrue(interview_engine._is_gmail_emoji_reaction("Re: Acme: Scheduled", emoji_body))
+        self.assertEqual(
+            interview_engine._extract_confirmed_datetime("Re: Acme: Scheduled", emoji_body),
+            "",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

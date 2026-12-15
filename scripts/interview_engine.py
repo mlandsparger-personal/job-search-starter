@@ -237,12 +237,33 @@ def _format_local_tz_label(dt_val: datetime.datetime) -> str:
     return alias.get(raw.upper(), raw or "Local")
 
 
+def _is_gmail_emoji_reaction(subject: str, body: str) -> bool:
+    low = f"{subject or ''}\n{body or ''}".lower()
+    return "reacted via gmail" in low or "emojireactionemail" in low
+
+
+def _strip_quoted_reply_chain(text: str) -> str:
+    """Remove quoted email reply threads (e.g. 'On Tue, Dec 15, 2026 at 10:23 AM ... wrote:') before date parsing."""
+    if not text:
+        return ""
+    lines = [ln for ln in str(text).splitlines() if not ln.lstrip().startswith(">")]
+    joined = "\n".join(lines)
+    joined = re.split(
+        r"\bOn\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}\s+at\s+\d{1,2}:\d{2}\s*(?:AM|PM).*?\bwrote:",
+        joined,
+        maxsplit=1,
+        flags=re.IGNORECASE | re.DOTALL,
+    )[0]
+    return joined.strip()
+
+
 def _extract_confirmed_datetime(
     subject: str,
     body: str,
     target_tz_name: Optional[str] = None,
 ) -> str:
-    combined = _clean_email_snippet(f"{subject or ''} {body or ''}", max_len=3500)
+    body_clean = _strip_quoted_reply_chain(body or "")
+    combined = _clean_email_snippet(f"{subject or ''} {body_clean}", max_len=3500)
     if not combined:
         return ""
 
@@ -497,11 +518,18 @@ def generate_availability_reply_draft(
 
 
 def _extract_resume_highlights(resume_path: Path) -> Dict[str, object]:
-    """Parse recent roles/employers and top impact bullets dynamically from master-resume.md."""
+    """Parse recent roles/employers and their OWN top impact bullets strictly from Professional Experience."""
     text = resume_path.read_text(encoding="utf-8", errors="replace") if resume_path.exists() else ""
+    exp_text = text.split("## Professional Experience", 1)[1] if "## Professional Experience" in text else text
+    for stop in ("\n## Key Personal Projects", "\n## Education"):
+        if stop in exp_text:
+            exp_text = exp_text.split(stop, 1)[0]
+
     roles: List[Tuple[str, str, str]] = []
-    bullets: List[str] = []
-    lines = text.splitlines()
+    role_bullets: List[str] = []
+    all_bullets: List[str] = []
+    lines = exp_text.splitlines()
+    cur_idx = -1
     for idx, ln in enumerate(lines):
         s = ln.strip()
         if s.startswith("### ") and "|" in s:
@@ -512,9 +540,99 @@ def _extract_resume_highlights(resume_path: Path) -> Dict[str, object]:
             cur_dates = nxt if (nxt and not nxt.startswith(("#", "-", "*")) and len(nxt) <= 40) else ""
             if comp_t:
                 roles.append((role_t, comp_t, cur_dates))
-        elif s.startswith("- ") and len(s) > 30:
-            bullets.append(re.sub(r"\*\*(.+?)\*\*", r"\1", s[2:].strip()))
-    return {"roles": roles[:4], "bullets": bullets[:6]}
+                role_bullets.append("")
+                cur_idx = len(roles) - 1
+        elif s.startswith("- ") and len(s) > 30 and cur_idx >= 0:
+            clean_b = re.sub(r"\*\*(.+?)\*\*", r"\1", s[2:].strip())
+            all_bullets.append(clean_b)
+            if not role_bullets[cur_idx]:
+                role_bullets[cur_idx] = clean_b
+    return {"roles": roles[:4], "role_bullets": role_bullets[:4], "bullets": all_bullets[:6]}
+
+
+def _extract_recommended_reading_from_emails(correspondence_text: str, email_body: str = "") -> Tuple[List[str], List[str]]:
+    """Extract non-boilerplate prep/reading URLs and labeled pre-read hints from interview emails."""
+    combined = f"{email_body or ''}\n{correspondence_text or ''}"
+    skip_cues = (
+        "zoom.us/", "meet.google.com/", "teams.microsoft.com/", "calendar.google.com/",
+        "mail.google.com/", "google.com/url?", "google.com/gmail/", "ashbyhq.com/consent",
+        "ashbyhq.com/meeting", "calendly.com", "goodtime.io", "unsubscribe", "opt-out", "optout",
+    )
+    urls: List[str] = []
+    for raw_u in re.findall(r"https?://[^\s<>\"')\]]+", combined):
+        u = raw_u.rstrip(".,;:!?")
+        low = u.lower()
+        if any(sk in low for sk in skip_cues):
+            continue
+        if u not in urls:
+            urls.append(u)
+
+    hints: List[str] = []
+    for m in re.finditer(r"(?i)(?:before we connect|feel free to learn|get to know|helpful info|please review|check out)[^\n]{0,160}", combined):
+        line = _clean_email_snippet(m.group(0), max_len=160)
+        if line and line not in hints:
+            hints.append(line)
+    return urls[:8], hints[:4]
+
+
+def _synthesize_interview_prep_with_ai(
+    company: str,
+    role: str,
+    company_research_md: str,
+    jd_text: str,
+    master_resume_md: str,
+    story_bank_md: str,
+    interview_context: str,
+    reading_md: str,
+) -> Optional[str]:
+    """Use local agy/AI CLI to synthesize a rich, deeply tailored interview-prep.md grounded strictly in verified facts."""
+    try:
+        import resume_tailor
+        if not resume_tailor._get_ai_preferences().get("enabled", True):
+            return None
+        prompt = f"""You are an executive interview coach building a deeply tailored, high-signal Interview Prep & Cheat Sheet in Markdown for a real upcoming interview.
+
+TARGET INTERVIEW:
+- Company: {company}
+- Role: {role}
+{interview_context}
+
+COMPANY RESEARCH (LIVE WEBSITE & SUBPAGES):
+{company_research_md[:3800]}
+
+RECOMMENDED PRE-INTERVIEW READING & LINKS:
+{reading_md[:1200]}
+
+JOB DESCRIPTION:
+{jd_text[:4500]}
+
+CANDIDATE CANONICAL MASTER RESUME (STRICT SOURCE OF TRUTH — ZERO FABRICATION):
+{master_resume_md[:5500]}
+
+CANDIDATE VERIFIED STORY BANK:
+{story_bank_md[:2500]}
+
+NON-NEGOTIABLE GUARDRAILS:
+1. ZERO FABRICATION: ONLY cite employers, job titles, dates, metrics, and projects present in the CANONICAL MASTER RESUME above. NEVER inflate titles to "Staff", NEVER say "20+ years", and NEVER claim Kubernetes, Terraform, or IaC infrastructure management.
+2. SPECIFICITY: Tailor every single section directly to {company}'s actual product/mission and {role}'s exact responsibilities—no generic filler.
+3. CLEAN MARKDOWN STRUCTURE — output ONLY the Markdown document with these exact sections:
+   - `# Interview Prep & Cheat Sheet: {company} — {role}`
+   - `## Confirmed Interview Logistics` (When, Interviewer, Format, direct clickable Meeting Link, Gmail link)
+   - `## Company Deep Dive & Product Summary` (Official website, what {company} actually builds, who their customers are, key website/culture takeaways)
+   - `## Recommended Pre-Interview Reading & Links` (include all discovered official About/Product/Customers/Culture links and any helpful info mentioned in the recruiter's invite)
+   - `## Your 60-Second Elevator Pitch for {company}` (natural, human, product-expert framing—no "Staff")
+   - `## Likely Interview Questions & Tailored STAR Talk Tracks` (5 sharp, role-specific questions with concrete answers mapped to Matt's verified employers & projects)
+   - `## Smart Questions to Ask` (5 thoughtful questions tailored to the interviewer and {company}'s product/delivery challenges)
+
+Return ONLY the Markdown document and nothing else."""
+        raw_out = resume_tailor._run_local_ai_cli(prompt, timeout_sec=120)
+        if raw_out and len(raw_out.strip()) >= 800 and f"{company}" in raw_out:
+            cleaned = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", raw_out.strip(), flags=re.IGNORECASE).strip()
+            if "staff sre" not in cleaned.lower() and "staff cloudops" not in cleaned.lower():
+                return cleaned + "\n"
+    except Exception:
+        return None
+    return None
 
 
 def generate_interview_prep_sheet(
@@ -525,26 +643,125 @@ def generate_interview_prep_sheet(
     email_subject: str = "",
     email_body: str = "",
     scheduling_links: Optional[List[str]] = None,
+    use_ai: bool = False,
+    refresh_research: bool = False,
 ) -> Path:
     """
     Generate or refresh `applications/<slug>/interview-prep.md` tailored to the
-    job description, role track, and candidate resume highlights.
+    company website, job description, interview correspondence, and canonical master resume.
     """
     app_dir = APPS_DIR / slug
     app_dir.mkdir(parents=True, exist_ok=True)
     jd_path = app_dir / "job-description.md"
     jd_text = jd_path.read_text(encoding="utf-8") if jd_path.exists() else ""
-    resume_path = app_dir / "resume.md"
-    if not resume_path.exists():
-        resume_path = MASTER_MD_PATH
+    corr_path = app_dir / "correspondence.md"
+    corr_text = corr_path.read_text(encoding="utf-8", errors="replace") if corr_path.exists() else ""
+    research_path = app_dir / "company-research.md"
+    research_text = research_path.read_text(encoding="utf-8", errors="replace") if research_path.exists() else ""
+
+    # Load live tracker metadata for confirmed round logistics & known website
+    tracker_app = {}
+    try:
+        tracker_data = load_tracker()
+        tracker_app = next((a for a in tracker_data.get("applications", []) if a.get("slug") == slug), {}) or {}
+    except Exception:
+        tracker_app = {}
+
+    if refresh_research or not research_text.strip() or "Not found automatically" in research_text:
+        try:
+            import company_researcher
+            known_site = str(tracker_app.get("company_website") or "").strip()
+            tl_events = []
+            tl_path = app_dir / "timeline.json"
+            if tl_path.exists():
+                import json as _json
+                raw_tl = _json.loads(tl_path.read_text(encoding="utf-8"))
+                tl_events = raw_tl if isinstance(raw_tl, list) else (raw_tl.get("events") or [])
+            if sender:
+                tl_events.append({"sender": sender})
+            research_text = company_researcher.generate_company_research(
+                company=company,
+                role=role,
+                job_url=str(tracker_app.get("job_url") or ""),
+                jd_text=jd_text,
+                timeline_events=tl_events,
+                use_web=True,
+                known_website=known_site,
+            )
+            research_path.write_text(research_text, encoding="utf-8")
+        except Exception:
+            pass
+
+    # Always prefer canonical master-resume.md so titles/dates are 100% up-to-date
+    resume_path = MASTER_MD_PATH if MASTER_MD_PATH.exists() else (app_dir / "resume.md")
+    master_resume_md = resume_path.read_text(encoding="utf-8", errors="replace") if resume_path.exists() else ""
 
     highlights = _extract_resume_highlights(resume_path)
     roles_list: List[Tuple[str, str, str]] = list(highlights.get("roles") or [])
+    role_bullets: List[str] = list(highlights.get("role_bullets") or [])
     bullets_list: List[str] = list(highlights.get("bullets") or [])
     recent_role, recent_comp, _ = roles_list[0] if roles_list else ("Senior Engineer", "my recent team", "")
     prior_comp = roles_list[1][1] if len(roles_list) > 1 else recent_comp
-    b1 = bullets_list[0] if len(bullets_list) > 0 else "Led end-to-end systems implementation, reliability, and workflow automation."
-    b2 = bullets_list[1] if len(bullets_list) > 1 else "Built repeatable validation checks and partner troubleshooting playbooks."
+    b1 = (role_bullets[0] if role_bullets and role_bullets[0] else (bullets_list[0] if bullets_list else "Led end-to-end systems implementation, reliability, and workflow automation."))
+    b2 = (role_bullets[1] if len(role_bullets) > 1 and role_bullets[1] else (bullets_list[1] if len(bullets_list) > 1 else "Built repeatable validation checks and partner troubleshooting playbooks."))
+
+    # Extract confirmed interview logistics & recommended reading links
+    rounds = tracker_app.get("interviews") or []
+    active_round = next((r for r in reversed(rounds) if (r.get("status") or "").lower() == "scheduled"), rounds[-1] if rounds else None)
+    ia_meta = tracker_app.get("interview_action") or {}
+    sched_dt = (active_round or {}).get("scheduled_datetime") or ia_meta.get("scheduled_datetime") or ""
+    meeting_link = (active_round or {}).get("meeting_link") or ""
+    interviewer_lbl = (active_round or {}).get("interviewers") or sender or ia_meta.get("sender") or "Recruiting Team"
+    fmt_lbl = (active_round or {}).get("format") or ("Zoom" if "zoom.us" in meeting_link.lower() else "Video / Phone")
+    gmail_link = (active_round or {}).get("gmail_url") or ia_meta.get("gmail_url") or ""
+
+    email_urls, email_hints = _extract_recommended_reading_from_emails(corr_text, email_body)
+    site_links = re.findall(r"- \*\*\[([^\]]+)\]\((https?://[^)]+)\)\*\*[^\n]*", research_text)
+    reading_lines: List[str] = []
+    seen_read_urls: set = set()
+    for lbl, u in site_links:
+        if u not in seen_read_urls:
+            seen_read_urls.add(u)
+            reading_lines.append(f"- **[{lbl}]({u})** *(official company page)*")
+    for u in email_urls:
+        if u not in seen_read_urls:
+            seen_read_urls.add(u)
+            reading_lines.append(f"- **[{u}]({u})** *(mentioned in correspondence)*")
+    for h in email_hints:
+        reading_lines.append(f"- *Invite note:* {h}")
+    reading_md = "\n".join(reading_lines) if reading_lines else f"- Review [{company} Website]({tracker_app.get('company_website') or 'https://www.google.com/search?q=' + company}) before the call."
+
+    # Optional live AI deep synthesis when requested
+    if use_ai:
+        sb_text = ""
+        try:
+            import story_bank
+            if story_bank.should_load_workspace_story_bank(master_resume_md, master_resume_md):
+                sb_matches = story_bank.match_relevant_stories(f"{company} {role}\n{jd_text[:2000]}", limit=4)
+                sb_text = story_bank.format_stories_for_prompt(sb_matches, max_chars=2400)
+        except Exception:
+            sb_text = ""
+        interview_ctx = (
+            f"- Scheduled: {sched_dt or 'TBD'}\n"
+            f"- Interviewer: {interviewer_lbl}\n"
+            f"- Format: {fmt_lbl}\n"
+            f"- Direct Meeting Link: {meeting_link or 'See invite'}\n"
+            f"- Gmail Thread: {gmail_link or 'N/A'}\n"
+        )
+        ai_prep = _synthesize_interview_prep_with_ai(
+            company=company,
+            role=role,
+            company_research_md=research_text,
+            jd_text=jd_text,
+            master_resume_md=master_resume_md,
+            story_bank_md=sb_text,
+            interview_context=interview_ctx,
+            reading_md=reading_md,
+        )
+        if ai_prep:
+            prep_path = app_dir / "interview-prep.md"
+            prep_path.write_text(ai_prep, encoding="utf-8")
+            return prep_path
 
     keywords = sorted(extract_keywords(jd_text))
     kw_str = ", ".join(f"`{k}`" for k in keywords[:18]) if keywords else "`Observability`, `QA Leadership`, `Systems Integration`, `Automation`"
@@ -611,7 +828,19 @@ def generate_interview_prep_sheet(
         ]
 
     sched_banner = ""
-    if scheduling_links:
+    if sched_dt or meeting_link:
+        sched_lines = [
+            "## Confirmed Interview Logistics",
+            f"- **When:** {sched_dt or 'TBD'}",
+            f"- **With:** {interviewer_lbl}",
+            f"- **Format:** {fmt_lbl}",
+        ]
+        if meeting_link:
+            sched_lines.append(f"- **Direct Meeting Link:** [{meeting_link}]({meeting_link})")
+        if gmail_link:
+            sched_lines.append(f"- **Email Thread:** [Open in Gmail]({gmail_link})")
+        sched_banner = "\n".join(sched_lines) + "\n\n"
+    elif scheduling_links:
         links_md = "\n".join(f"- **[Click to Book Interview Slot]({u})** (`{u}`)" for u in scheduling_links)
         sched_banner = f"## 🚨 Scheduling Links Extracted from Email\n{links_md}\n\n"
     elif sender or email_subject:
@@ -621,6 +850,8 @@ def generate_interview_prep_sheet(
             f"- **Subject:** {email_subject or 'Interview Invitation'}\n\n"
         )
 
+    reading_section = f"## 📚 Recommended Pre-Interview Reading & Links\n{reading_md}\n\n---\n\n"
+
     q_and_a_md = "\n\n".join(
         f"### Q{idx + 1}: \"{q}\"\n- **Your Strategy:** {a}"
         for idx, (q, a) in enumerate(likely_questions)
@@ -628,7 +859,11 @@ def generate_interview_prep_sheet(
 
     star_rows: List[str] = []
     for idx, (r_title, r_comp, r_dates) in enumerate(roles_list[:4], 1):
-        bullet_txt = bullets_list[idx - 1][:130] if idx - 1 < len(bullets_list) else f"Core systems, quality, and operational delivery in {r_title}"
+        bullet_txt = (
+            role_bullets[idx - 1][:160]
+            if idx - 1 < len(role_bullets) and role_bullets[idx - 1]
+            else f"Core systems, quality, and operational delivery in {r_title}"
+        )
         period = f" ({r_dates})" if r_dates else ""
         star_rows.append(
             f"| **{idx}. {r_comp} Highlight** | **{r_title} @ {r_comp}**{period} | {bullet_txt} | Role-specific STAR & impact examples |"
@@ -666,9 +901,7 @@ def generate_interview_prep_sheet(
 - **Key JD Keywords to Echo Naturally:** {kw_str}
 - **Last Updated:** {now_iso()[:16].replace('T', ' ')} Local
 
-{sched_banner}---
-
-## 🎙️ Your 60-Second Elevator Pitch for {company}
+{sched_banner}{reading_section}## 🎙️ Your 60-Second Elevator Pitch for {company}
 > {pitch}
 
 ---
@@ -839,6 +1072,10 @@ def process_interview_email_for_app(
     app = next((a for a in tracker.get("applications", []) if a.get("slug") == slug), None)
     if not app:
         raise ValueError(f"Application not found: {slug}")
+
+    # Ignore automated Gmail emoji reaction emails (e.g. "👍 Name reacted via Gmail")
+    if _is_gmail_emoji_reaction(subject, body):
+        return sync_interview_action_summary(app)
 
     company = app.get("company", slug)
     role = app.get("role", "Role")

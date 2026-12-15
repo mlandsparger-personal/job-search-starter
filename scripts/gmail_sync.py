@@ -177,7 +177,9 @@ def classify_email(subject: str, sender: str, body: str) -> str:
     body_low = norm_body[:2400].lower()
     sender_low = sender.lower()
 
-    # 0. Calendar reminders, upcoming interview reminders, and login/verification codes -> correspondence
+    # 0. Calendar reminders, Gmail emoji reactions, upcoming interview reminders, and login codes -> correspondence
+    if "reacted via gmail" in body_low or "emojireactionemail" in body_low:
+        return "correspondence"
     if "calendar-notification@google.com" in sender_low and ("notification:" in subj_low or "reminder:" in subj_low):
         return "correspondence"
     if subj_low.startswith("reminder:") or "is tomorrow!" in body_low or ("virtual interview with" in body_low and "is today" in body_low):

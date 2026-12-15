@@ -69,8 +69,32 @@ def _clean_text(raw: str) -> str:
     return re.sub(r"\s+", " ", txt).strip()
 
 
-def _extract_meta_from_site(url: str) -> Tuple[str, str]:
-    """Fetch <title> and meta description from a company homepage."""
+def _extract_readable_excerpt(body: str, max_len: int = 500) -> str:
+    """Strip scripts/styles/nav/footer boilerplate and extract a clean readable summary."""
+    if not body:
+        return ""
+    cleaned = re.sub(r"(?is)<(?:script|style|noscript|svg|nav|footer|header)[^>]*>.*?</(?:script|style|noscript|svg|nav|footer|header)>", " ", body)
+    paras = re.findall(r"(?is)<(?:p|h1|h2|li)[^>]*>(.*?)</(?:p|h1|h2|li)>", cleaned)
+    chunks: List[str] = []
+    seen: set = set()
+    for raw_p in paras:
+        txt = _clean_text(raw_p)
+        if len(txt) < 35 or len(txt) > 360:
+            continue
+        low = txt.lower()
+        if any(skip in low for skip in ("cookie", "privacy policy", "all rights reserved", "sign in", "log in", "accept all")):
+            continue
+        if low in seen:
+            continue
+        seen.add(low)
+        chunks.append(txt)
+        if sum(len(c) for c in chunks) >= max_len:
+            break
+    return " ".join(chunks)[:max_len].strip()
+
+
+def _extract_meta_from_site(url: str) -> Tuple[str, str, str]:
+    """Fetch <title>, meta description, and readable body excerpt from a company page."""
     try:
         body = _http_get(url, timeout=7)
         title_m = re.search(r"<title[^>]*>(.*?)</title>", body, re.S | re.I)
@@ -85,23 +109,77 @@ def _extract_meta_from_site(url: str) -> Tuple[str, str]:
             if m:
                 desc = _clean_text(m.group(1))
                 break
-        return title[:160], desc[:420]
+        excerpt = _extract_readable_excerpt(body, max_len=480)
+        return title[:160], desc[:420], excerpt
     except Exception:
-        return "", ""
+        return "", "", ""
 
 
-def _search_web_company(company: str, role: str = "") -> Dict[str, object]:
-    """Run lightweight web search via DuckDuckGo HTML + homepage meta fetch."""
+def _infer_website_from_contacts(contacts: Optional[List[str]]) -> str:
+    free_domains = {
+        "gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com",
+        "ashbyhq.com", "greenhouse.io", "lever.co", "workable.com", "workday.com",
+        "myworkdayjobs.com", "bamboohr.com", "smartrecruiters.com", "linkedin.com",
+    }
+    for c in contacts or []:
+        m = re.search(r"@([a-z0-9.-]+\.[a-z]{2,})", str(c or "").lower())
+        if m:
+            dom = m.group(1).strip(".")
+            if dom and dom not in free_domains and not any(dom.endswith("." + fd) for fd in free_domains):
+                return f"https://www.{dom}"
+    return ""
+
+
+def _fetch_key_subpages(base_url: str) -> List[Dict[str, str]]:
+    """Probe common About/Product/Customers/Culture pages on the official website."""
+    base = base_url.rstrip("/")
+    candidates = (
+        ("About Us", "/about"),
+        ("About Us", "/about-us"),
+        ("Company", "/company"),
+        ("Platform / Product", "/platform"),
+        ("Product", "/product"),
+        ("Customers", "/customers"),
+        ("Culture & Careers", "/careers"),
+        ("Culture", "/culture"),
+    )
+    pages: List[Dict[str, str]] = []
+    seen_labels: set = set()
+    for label, path in candidates:
+        if label in seen_labels or len(pages) >= 4:
+            continue
+        url = f"{base}{path}"
+        title, desc, excerpt = _extract_meta_from_site(url)
+        summary = desc or excerpt
+        if title and summary and "404" not in title.lower() and "not found" not in title.lower():
+            seen_labels.add(label)
+            pages.append({
+                "label": label,
+                "url": url,
+                "title": title,
+                "summary": summary[:360],
+            })
+    return pages
+
+
+def _search_web_company(
+    company: str,
+    role: str = "",
+    known_website: str = "",
+) -> Dict[str, object]:
+    """Run lightweight web search via DuckDuckGo HTML + official website & key subpage fetch."""
     info: Dict[str, object] = {
-        "website": "",
+        "website": (known_website or "").strip(),
         "site_title": "",
         "site_description": "",
+        "site_excerpt": "",
+        "key_pages": [],
         "snippets": [],
     }
     if not company:
         return info
 
-    # 1. Query DuckDuckGo HTML search
+    # 1. Query DuckDuckGo HTML search for snippets + website discovery
     query = urllib.parse.quote(f'"{company}" company product software')
     ddg_url = f"https://html.duckduckgo.com/html/?q={query}"
     try:
@@ -123,32 +201,50 @@ def _search_web_company(company: str, role: str = "") -> Dict[str, object]:
                 clean_snips.append(s)
         info["snippets"] = clean_snips[:4]
 
-        for raw_href, _ in links:
-            href = html.unescape(raw_href)
-            if "uddg=" in href:
-                qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
-                href = qs.get("uddg", [href])[0]
-            if not href.startswith("http"):
-                continue
-            host = urllib.parse.urlparse(href).netloc.lower()
-            if any(jb in host for jb in _JOB_BOARD_DOMAINS):
-                continue
-            if "wikipedia.org" in host or "crunchbase.com" in host or "g2.com" in host:
-                continue
-            comp_slug = re.sub(r"[^a-z0-9]", "", company.lower())
-            if comp_slug[:4] in re.sub(r"[^a-z0-9]", "", host) or not info["website"]:
-                parsed = urllib.parse.urlparse(href)
-                info["website"] = f"{parsed.scheme}://{parsed.netloc}"
-                if comp_slug[:4] in re.sub(r"[^a-z0-9]", "", host):
-                    break
+        if not info["website"]:
+            for raw_href, _ in links:
+                href = html.unescape(raw_href)
+                if "uddg=" in href:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                    href = qs.get("uddg", [href])[0]
+                if not href.startswith("http"):
+                    continue
+                host = urllib.parse.urlparse(href).netloc.lower()
+                if any(jb in host for jb in _JOB_BOARD_DOMAINS):
+                    continue
+                if "wikipedia.org" in host or "crunchbase.com" in host or "g2.com" in host:
+                    continue
+                comp_slug = re.sub(r"[^a-z0-9]", "", company.lower())
+                if comp_slug[:4] in re.sub(r"[^a-z0-9]", "", host) or not info["website"]:
+                    parsed = urllib.parse.urlparse(href)
+                    info["website"] = f"{parsed.scheme}://{parsed.netloc}"
+                    if comp_slug[:4] in re.sub(r"[^a-z0-9]", "", host):
+                        break
     except Exception:
         pass
 
-    # 2. Fetch official homepage metadata if found
-    if info["website"]:
-        title, desc = _extract_meta_from_site(str(info["website"]))
+    # 2. Direct domain probe fallback when DuckDuckGo doesn't return the homepage
+    if not info["website"]:
+        slug = re.sub(r"[^a-z0-9]", "", re.sub(r"\b(?:inc|llc|corp|co|ltd|technologies|software|group)\b", "", company.lower()))
+        if len(slug) >= 3:
+            for cand_url in (f"https://www.{slug}.com", f"https://{slug}.com", f"https://{slug}.io"):
+                t, d, ex = _extract_meta_from_site(cand_url)
+                if t and (d or ex):
+                    info["website"] = cand_url
+                    info["site_title"] = t
+                    info["site_description"] = d
+                    info["site_excerpt"] = ex
+                    break
+
+    # 3. Fetch official homepage metadata + key subpages if website is known
+    if info["website"] and not info["site_title"]:
+        title, desc, excerpt = _extract_meta_from_site(str(info["website"]))
         info["site_title"] = title
         info["site_description"] = desc
+        info["site_excerpt"] = excerpt
+
+    if info["website"]:
+        info["key_pages"] = _fetch_key_subpages(str(info["website"]))
 
     return info
 
@@ -244,19 +340,29 @@ def generate_company_research(
     jd_text: str = "",
     timeline_events: Optional[List[dict]] = None,
     use_web: bool = True,
+    known_website: str = "",
 ) -> str:
     """Build a populated, actionable Company Research & Prep markdown document."""
-    web = _search_web_company(company, role) if use_web else {"website": "", "site_title": "", "site_description": "", "snippets": []}
-    tech = _extract_tech_from_jd(jd_text)
     contacts = _extract_contacts(timeline_events)
+    inferred_site = (known_website or "").strip() or _infer_website_from_contacts(contacts)
+    web = (
+        _search_web_company(company, role, known_website=inferred_site)
+        if use_web
+        else {"website": inferred_site, "site_title": "", "site_description": "", "site_excerpt": "", "key_pages": [], "snippets": []}
+    )
+    tech = _extract_tech_from_jd(jd_text)
 
     website = str(web.get("website") or "").strip()
     site_title = str(web.get("site_title") or "").strip()
     site_desc = str(web.get("site_description") or "").strip()
+    site_excerpt = str(web.get("site_excerpt") or "").strip()
+    key_pages = list(web.get("key_pages") or [])
     snippets = [str(s) for s in (web.get("snippets") or []) if s]
 
     if site_desc:
         core_product = site_desc
+    elif site_excerpt:
+        core_product = site_excerpt
     elif snippets:
         core_product = snippets[0]
     elif site_title:
@@ -264,7 +370,7 @@ def generate_company_research(
     else:
         core_product = f"{company} (add JD or run Auto-Research when online for deeper product summary)"
 
-    combined_ctx = f"{core_product} {' '.join(snippets)} {jd_text}"
+    combined_ctx = f"{core_product} {site_excerpt} {' '.join(snippets)} {jd_text}"
     why_needed = (
         f"Hiring a **{role}** to strengthen product reliability, technical execution, and customer/system quality "
         f"around {company}'s core platform"
@@ -289,6 +395,19 @@ def generate_company_research(
         f"- **Why They Need a {role}:** {why_needed}",
         "",
     ]
+
+    if site_excerpt and site_excerpt != core_product:
+        lines.extend([
+            "### 📄 Homepage Summary",
+            f"{site_excerpt}",
+            "",
+        ])
+
+    if key_pages:
+        lines.append("### 🔗 Key Website Pages & Company Context")
+        for kp in key_pages:
+            lines.append(f"- **[{kp['label']}]({kp['url']})** (*{kp['title']}*): {kp['summary']}")
+        lines.append("")
 
     if snippets:
         lines.append("### 🌐 Web Research Highlights")
