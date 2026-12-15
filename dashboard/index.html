@@ -4788,9 +4788,12 @@
         const sClass = statusBadgeClass(app.status);
         const appliedInfo = app.applied_date ? `Applied ${app.applied_date}` : "Not applied yet";
         const emailCount = app.email_count || 0;
+        const isScheduledCard = !isDemo && !isRejected && !urgent && app.interview_action && app.interview_action.scheduled_datetime;
         const urgentTag = urgent
           ? `<div style="margin-top:6px;font-size:11px;color:var(--warn);font-weight:600;display:flex;align-items:center;gap:4px;">${uiIcon("zap", true)} <span>Action Required: Schedule Interview</span></div>`
-          : "";
+          : (isScheduledCard
+            ? `<div style="margin-top:6px;font-size:11px;color:var(--success);font-weight:600;display:flex;align-items:center;gap:4px;">${uiIcon("calendar", true)} <span>Interview Scheduled · ${escapeHtml(app.interview_action.scheduled_datetime)}</span></div>`
+            : "");
         let outreachTag = "";
         let companyDisplay = app.company;
         if (isDemo) {
@@ -9468,33 +9471,64 @@
       const activeRound = Array.isArray(meta.interviews)
         ? ([...meta.interviews].reverse().find(r => (r.status || "").toLowerCase() === "scheduled") || meta.interviews[meta.interviews.length - 1])
         : null;
-      const joinUrl = (activeRound && activeRound.meeting_link) || "";
+      const joinUrl = (activeRound && activeRound.meeting_link) || (ia.scheduling_links || []).find(u => /teams\.microsoft\.com|zoom\.us\/j\/|meet\.google\.com/i.test(u)) || "";
       const gmailUrl = (activeRound && activeRound.gmail_url) || ia.gmail_url || "";
       const schedLinks = isScheduled ? [] : (ia.scheduling_links || []).filter(u => !/teams\.microsoft\.com|zoom\.us\/j\/|meet\.google\.com/i.test(u));
       const bookingButtons = schedLinks.map(u =>
-        `<button onclick="window.open('${u}', '_blank')">${uiIcon("calendar")} <span>Book Time (${u.includes('calendly') ? 'Calendly' : 'Scheduling Link'})</span></button>`
+        `<button onclick="window.open('${escapeHtml(u)}', '_blank')">${uiIcon("calendar")} <span>Book Time (${u.includes('calendly') ? 'Calendly' : 'Scheduling Link'})</span></button>`
       ).join("");
+      const joinLabel = joinUrl.toLowerCase().includes("zoom.us")
+        ? "Join Zoom Meeting"
+        : (joinUrl.toLowerCase().includes("teams.microsoft.com")
+          ? "Join Teams Meeting"
+          : (joinUrl.toLowerCase().includes("meet.google.com") ? "Join Google Meet" : "Join Meeting"));
       const joinButton = (isScheduled && joinUrl)
-        ? `<button onclick="window.open('${escapeHtml(joinUrl)}', '_blank')">${uiIcon("video")} <span>Join Meeting</span></button>`
+        ? `<button onclick="window.open('${escapeHtml(joinUrl)}', '_blank')">${uiIcon("video")} <span>${joinLabel}</span></button>`
         : "";
       const availButton = isScheduled
         ? ""
         : `<button class="secondary" onclick="openEmailModal('interview_reply')">${uiIcon("mail")} <span>Availability Reply</span></button>`;
 
       const simBadge = ia.is_simulation ? `<span class="badge mid" style="margin-left:8px;">SIMULATION PREVIEW</span>` : "";
+      const roundNum = (activeRound && activeRound.round) || ia.active_round || 1;
+      const schedDt = (activeRound && activeRound.scheduled_datetime) || ia.scheduled_datetime || "";
+      const interviewerName = (activeRound && activeRound.interviewers) || ia.sender || "Recruiting Team";
+      const roundTitle = (activeRound && activeRound.title) || ia.subject || "Interview";
+      const formatLabel = (activeRound && activeRound.format) || (joinUrl.toLowerCase().includes("zoom.us") ? "Zoom" : (joinUrl.toLowerCase().includes("meet.google.com") ? "Google Meet" : (joinUrl.toLowerCase().includes("teams.microsoft.com") ? "MS Teams" : "Video / Phone")));
+
+      const headingHtml = isScheduled
+        ? `${uiIcon("calendar")} <span>Interview Scheduled${roundNum > 1 ? ` — Round ${roundNum}` : ""}</span> <span class="badge good" style="margin-left:6px;">CONFIRMED</span> ${simBadge}`
+        : `${uiIcon("calendar")} <span>${escapeHtml(stripEmojis(ia.status || "Action Required: Schedule Interview"))}</span> ${simBadge}`;
+
+      const detailsHtml = isScheduled
+        ? `
+          <div style="display:flex;flex-wrap:wrap;gap:12px;row-gap:6px;font-size:12.5px;color:var(--text);margin-top:6px;align-items:center;">
+            <span><strong>When:</strong> ${escapeHtml(schedDt)}</span>
+            <span style="color:var(--border-strong);">·</span>
+            <span><strong>With:</strong> ${escapeHtml(interviewerName)}</span>
+            <span style="color:var(--border-strong);">·</span>
+            <span><strong>Format:</strong> ${escapeHtml(formatLabel)}</span>
+            <span style="color:var(--border-strong);">·</span>
+            <span><strong>Round:</strong> ${escapeHtml(roundTitle)}</span>
+          </div>
+          ${joinUrl ? `<div style="font-size:12px;color:var(--muted);margin-top:5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong>Meeting Link:</strong> <a href="${escapeHtml(joinUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);word-break:break-all;">${escapeHtml(joinUrl)}</a></div>` : ""}
+        `
+        : `
+          <div style="font-size:12.5px;color:var(--text-secondary);">
+            <strong>From:</strong> ${escapeHtml(ia.sender || "Recruiting Team")} &nbsp;·&nbsp;
+            <strong>Subject:</strong> ${escapeHtml(ia.subject || "Interview Invitation")}
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">"${escapeHtml(ia.snippet || "")}"</div>
+        `;
 
       banner.style.display = "flex";
       banner.innerHTML = `
         <div class="interview-banner-top">
-          <div>
-            <h3>${uiIcon("calendar")} <span>${escapeHtml(stripEmojis(ia.status || "Action Required: Schedule Interview"))}</span> ${simBadge}</h3>
-            <div style="font-size:12.5px;color:var(--text-secondary);">
-              <strong>From:</strong> ${escapeHtml(ia.sender || "Recruiting Team")} &nbsp;·&nbsp;
-              <strong>Subject:</strong> ${escapeHtml(ia.subject || "Interview Invitation")}
-            </div>
-            <div style="font-size:12px;color:var(--muted);margin-top:4px;">"${escapeHtml(ia.snippet || "")}"</div>
+          <div style="min-width:0;flex:1;">
+            <h3>${headingHtml}</h3>
+            ${detailsHtml}
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             ${joinButton}
             ${bookingButtons}
             ${availButton}
