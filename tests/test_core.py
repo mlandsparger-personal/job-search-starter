@@ -3450,6 +3450,37 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "https://cambiumlearning.wd1.myworkdayjobs.com/wday/cxs/cambiumlearning/camb/job/Technical-Project-Manager-II_REQ-4735",
         )
 
+        # Verify Paycor / Newton (?gnk=job&gni=<id>) embedded careers URL extraction
+        sample_newton = """
+        <div id="gnewtonCareerBody">
+          <div id="gnewtonJobPosition">Position: Senior QA Analyst</div>
+          <div id="gnewtonJobLocationInfo">Location: Remote</div>
+          <div id="gnewtonJobDescriptionText">
+            <p>At Accelerate Learning, we are dedicated to PreK-12 STEM education. Own test plans, exploratory QA, and automated regression suites. Salary: $110,000 - $130,000.</p>
+          </div>
+        </div>
+        """
+        newton_urls = []
+
+        def _fake_newton_get(url: str, accept: str = "text/html", timeout: int = 12) -> str:
+            newton_urls.append(url)
+            return sample_newton
+
+        with mock.patch.object(_rt, "_http_get_text", side_effect=_fake_newton_get):
+            nres = _rt.fetch_job_posting_from_url(
+                "https://acceleratelearning.com/careers/?gnk=job&gni=8a78859e9e46f63e019e4ca1219c19ae"
+            )
+        self.assertTrue(nres["ok"])
+        self.assertEqual(nres["source"], "paycor_newton_api")
+        self.assertEqual(nres["company"], "Accelerate Learning")
+        self.assertEqual(nres["role"], "Senior QA Analyst")
+        self.assertEqual(nres["location"], "Remote")
+        self.assertIn("$110,000", nres["salary_range"])
+        self.assertEqual(
+            newton_urls[0],
+            "https://recruitingbypaycor.com/career/JobIntroduction.action?id=8a78859e9e46f63e019e4ca1219c19ae",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

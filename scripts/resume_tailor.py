@@ -421,6 +421,80 @@ def _fetch_workday_job(url: str) -> dict:
     return {}
 
 
+def _fetch_paycor_newton_job(url: str) -> dict:
+    """
+    Fetch structured job posting details from Paycor Recruiting (formerly Newton / gnewton).
+    Handles both embedded careers URLs (`?gnk=job&gni=<id>`) and direct Paycor/Newton URLs
+    (`recruitingbypaycor.com/career/JobIntroduction.action?id=<id>`).
+    """
+    parsed = urllib.parse.urlparse(url)
+    qs = urllib.parse.parse_qs(parsed.query)
+    host = (parsed.hostname or "").lower()
+
+    job_id = ""
+    if qs.get("gni"):
+        job_id = str(qs["gni"][0]).strip()
+    elif ("recruitingbypaycor.com" in host or "newtonsoftware.com" in host) and qs.get("id"):
+        job_id = str(qs["id"][0]).strip()
+    if not job_id or not re.match(r"^[A-Za-z0-9_-]{8,64}$", job_id):
+        return {}
+
+    api_url = f"https://recruitingbypaycor.com/career/JobIntroduction.action?id={urllib.parse.quote(job_id)}"
+    try:
+        raw_html = _http_get_text(api_url, accept="text/html", timeout=12)
+        if not raw_html or "gnewton" not in raw_html.lower():
+            return {}
+
+        def _extract_by_id(el_id: str) -> str:
+            m = re.search(
+                rf'(?is)<([a-z0-9]+)\b[^>]*\bid=["\']{re.escape(el_id)}["\'][^>]*>(.*?)</\1>',
+                raw_html,
+            )
+            return _strip_html(html.unescape(m.group(2))).strip() if m else ""
+
+        role = _extract_by_id("gnewtonJobPosition")
+        role = re.sub(r"(?i)^position\s*:\s*", "", role).strip()
+
+        location = _extract_by_id("gnewtonJobLocationInfo") or _extract_by_id("gnewtonJobLocation")
+        location = re.sub(r"(?i)^location\s*:\s*", "", location).strip()
+
+        jd_plain = _extract_by_id("gnewtonJobDescriptionText")
+        if len(jd_plain) < 120:
+            jd_plain = _strip_html(html.unescape(raw_html))
+        if len(jd_plain) < 120:
+            return {}
+
+        # Infer company name from host when embedded on company domain (e.g., acceleratelearning.com)
+        company = ""
+        if host and "recruitingbypaycor.com" not in host and "newtonsoftware.com" not in host:
+            # Prefer exact brand casing if mentioned in the JD intro ("At Accelerate Learning, ...")
+            host_base = re.sub(r"^www\.", "", host).split(".")[0]
+            m_brand = re.search(
+                r"\b(?:At|About|Join)\s+([A-Z][A-Za-z0-9&.\-]*(?:\s+[A-Z][A-Za-z0-9&.\-]*){0,3})\b",
+                jd_plain[:600],
+            )
+            if m_brand:
+                cand = m_brand.group(1).strip().rstrip(".,;:")
+                if re.sub(r"[^a-z0-9]", "", cand.lower()) == re.sub(r"[^a-z0-9]", "", host_base.lower()):
+                    company = cand
+            if not company:
+                company = host_base.replace("-", " ").title()
+
+        return {
+            "ok": True,
+            "company": company,
+            "role": role,
+            "location": location or ("Remote" if "remote" in jd_plain.lower() else ""),
+            "salary_range": extract_salary_from_text(jd_plain),
+            "jd_text": jd_plain[:12000],
+            "source": "paycor_newton_api",
+            "error": "",
+        }
+    except Exception:
+        pass
+    return {}
+
+
 def fetch_job_posting_from_url(url: str) -> dict:
     """
     Fetch structured job posting details (company, role, location, salary_range, jd_text)
@@ -431,7 +505,7 @@ def fetch_job_posting_from_url(url: str) -> dict:
         return {"ok": False, "company": "", "role": "", "location": "", "salary_range": "", "jd_text": "", "source": "none", "error": "Invalid or missing URL"}
 
     # Try ATS-specific APIs first
-    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job, _fetch_workday_job):
+    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job, _fetch_workday_job, _fetch_paycor_newton_job):
         res = fetcher(clean_url)
         if res.get("ok") and len(res.get("jd_text", "")) >= 120:
             return res
