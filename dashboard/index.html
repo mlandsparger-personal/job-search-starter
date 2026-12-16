@@ -5389,6 +5389,7 @@
         loadScoutProfile(false);
       } else if (view === "new") {
         document.getElementById("headerTitle").textContent = "Track New Application";
+        resetNewAppForm();
       } else if (view === "report") {
         const ws = getWorkSearchConfig();
         document.getElementById("headerTitle").textContent = `${_workSearchTitleBase(ws)} Report`;
@@ -8471,6 +8472,22 @@
       }
     }
 
+    function resetNewAppForm() {
+      FETCHED_NEW_SALARY = "";
+      const setVal = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.value = val;
+      };
+      setVal("newCompany", "");
+      setVal("newRole", "");
+      setVal("newUrl", "");
+      setVal("newLocation", "Remote");
+      setVal("newSalary", "");
+      setVal("newStatus", "Tailoring");
+      setVal("newTrack", "");
+      setVal("newJd", "");
+    }
+
     async function createNewApp() {
       const payload = {
         company: document.getElementById("newCompany").value,
@@ -8499,7 +8516,7 @@
         initialSteps: CREATE_APP_STEPS
       });
       if (data && data.ok) {
-        FETCHED_NEW_SALARY = "";
+        resetNewAppForm();
         const slug = data.application?.slug || data.slug;
         await loadState();
         if (slug) await openApp(slug);
