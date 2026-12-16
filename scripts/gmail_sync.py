@@ -948,17 +948,29 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         if wd_tenant and len(wd_tenant) >= 4 and re.search(rf"\b{re.escape(wd_tenant)}\.wd\d+\.myworkdayjobs\.com\b", body_clean):
             score += 10
 
-        # Tie-breaker: ONLY disambiguate role title if the company itself matched!
+        # Tie-breaker: ONLY disambiguate role title & lifecycle stage if the company itself matched!
         role_low = (app.get("role") or "").lower()
+        status_low = (app.get("status") or "").strip().lower()
         if score > 0:
+            role_matched = False
             if role_low and len(role_low) >= 4:
                 if role_low in subject or role_low in body_clean:
                     score += 8
+                    role_matched = True
                 else:
                     role_words = [w for w in re.findall(r"[a-z0-9]+", role_low) if len(w) >= 4 and w not in ("americas", "namer", "remote", "engineer", "senior", "staff", "lead")]
                     hits = sum(1 for w in role_words if w in subject or w in body_clean)
                     if hits:
                         score += min(6, hits * 2)
+                        role_matched = True
+            # Prefer active/open applications over closed (Rejected/Withdrawn) ones when role is unspecified
+            if status_low in ("tailoring", "ready to apply"):
+                score += 4
+            elif status_low in ("rejected", "withdrawn", "closed", "archived"):
+                if not role_matched:
+                    score = max(1, score - 12)
+            else:
+                score += 2
             if score > best_score:
                 best_score = score
                 best_app = app

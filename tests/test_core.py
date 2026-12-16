@@ -3481,6 +3481,35 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "https://recruitingbypaycor.com/career/JobIntroduction.action?id=8a78859e9e46f63e019e4ca1219c19ae",
         )
 
+        # Verify match_email_to_existing_app prefers active Tailoring app over Rejected app on same Workday tenant
+        import gmail_sync as _gs
+        wd_msg = {
+            "subject": "Thank You for Applying!",
+            "from": "Cambium Learning Workday <cambiumlearning@myworkday.com>",
+            "to": "candidate@example.com",
+            "body": "Thank you for applying for a position with our company. https://cambiumlearning.wd1.myworkdayjobs.com/camb",
+        }
+        apps = [
+            {
+                "slug": "cambium-old",
+                "company": "Cambium Learning Group",
+                "role": "Quality Integration Lead",
+                "status": "Rejected",
+                "job_url": "https://cambiumlearning.wd1.myworkdayjobs.com/camb/job/old_req-1",
+            },
+            {
+                "slug": "cambium-new",
+                "company": "Cambium Assessment, Inc.",
+                "role": "Technical Project Manager II",
+                "status": "Tailoring",
+                "job_url": "https://cambiumlearning.wd1.myworkdayjobs.com/en-US/camb/job/new_req-2",
+            },
+        ]
+        matched = _gs.match_email_to_existing_app(wd_msg, apps)
+        self.assertIsNotNone(matched)
+        assert matched is not None
+        self.assertEqual(matched["slug"], "cambium-new")
+
 
 if __name__ == "__main__":
     unittest.main()
