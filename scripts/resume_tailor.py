@@ -361,6 +361,66 @@ def _fetch_workable_job(url: str) -> dict:
     return {}
 
 
+def _fetch_workday_job(url: str) -> dict:
+    """
+    Fetch structured job posting details from Workday's public CXS JSON API.
+    Handles URLs like:
+      - https://{tenant}.{wd}.myworkdayjobs.com/en-US/{site}/job/{slug}
+      - https://{tenant}.{wd}.myworkdayjobs.com/{site}/job/{loc}/{slug}
+      - https://{tenant}.{wd}.myworkdaysite.com/recruiting/{tenant}/{site}/job/{slug}
+    """
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    m_host = re.match(r"^([^.]+)\.(wd\d+)\.(myworkdayjobs|myworkdaysite)\.com$", host)
+    if not m_host:
+        return {}
+    tenant = m_host.group(1)
+    path = parsed.path.rstrip("/")
+    # Strip trailing /apply if pasted from the apply page
+    path = re.sub(r"/apply$", "", path, flags=re.I)
+
+    # Extract site and job_path from /[<locale>/]<site>/job/<job_path> or /recruiting/<tenant>/<site>/job/<job_path>
+    m_path = re.match(
+        r"^/(?:recruiting/[^/]+/|(?:[a-z]{2}(?:-[A-Za-z]{2})?)/)?([^/]+)/(job/.+)$",
+        path,
+    )
+    if not m_path:
+        return {}
+    site, job_path = m_path.group(1), m_path.group(2)
+    api_url = f"https://{host}/wday/cxs/{urllib.parse.quote(tenant)}/{urllib.parse.quote(site)}/{job_path}"
+    try:
+        data = json.loads(_http_get_text(api_url, accept="application/json", timeout=12))
+        jp = data.get("jobPostingInfo") if isinstance(data.get("jobPostingInfo"), dict) else {}
+        desc_html = str(jp.get("jobDescription") or "").strip()
+        jd_plain = _strip_html(html.unescape(desc_html)) if desc_html else ""
+        if not jd_plain:
+            return {}
+
+        hiring_org = data.get("hiringOrganization") if isinstance(data.get("hiringOrganization"), dict) else {}
+        company = str(hiring_org.get("name") or "").strip()
+        if not company:
+            company = tenant.replace("-", " ").title()
+
+        loc = str(jp.get("location") or "").strip()
+        remote_type = str(jp.get("remoteType") or "").strip()
+        if remote_type and "remote" in remote_type.lower() and "remote" not in loc.lower():
+            loc = f"Remote ({loc})" if loc else "Remote"
+
+        return {
+            "ok": True,
+            "company": company,
+            "role": str(jp.get("title") or "").strip(),
+            "location": loc or "Remote",
+            "salary_range": extract_salary_from_text(jd_plain),
+            "jd_text": jd_plain,
+            "source": "workday_api",
+            "error": "",
+        }
+    except Exception:
+        pass
+    return {}
+
+
 def fetch_job_posting_from_url(url: str) -> dict:
     """
     Fetch structured job posting details (company, role, location, salary_range, jd_text)
@@ -371,7 +431,7 @@ def fetch_job_posting_from_url(url: str) -> dict:
         return {"ok": False, "company": "", "role": "", "location": "", "salary_range": "", "jd_text": "", "source": "none", "error": "Invalid or missing URL"}
 
     # Try ATS-specific APIs first
-    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job):
+    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job, _fetch_workday_job):
         res = fetcher(clean_url)
         if res.get("ok") and len(res.get("jd_text", "")) >= 120:
             return res

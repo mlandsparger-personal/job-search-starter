@@ -3416,6 +3416,40 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             "https://www.stellic.com",
         )
 
+    def test_fetch_workday_job_cxs_api(self) -> None:
+        import resume_tailor as _rt
+
+        sample_cxs = json.dumps({
+            "hiringOrganization": {"name": "Cambium Assessment, Inc.", "url": ""},
+            "jobPostingInfo": {
+                "title": "Technical Project Manager II",
+                "location": "Remote",
+                "remoteType": "Remote",
+                "jobDescription": "<p>Lead K-12 assessment platform implementations and integrations across state departments of education. Salary range: $115,000 - $135,000.</p>",
+            },
+        })
+        captured_urls = []
+
+        def _fake_get(url: str, accept: str = "text/html", timeout: int = 12) -> str:
+            captured_urls.append(url)
+            return sample_cxs
+
+        with mock.patch.object(_rt, "_http_get_text", side_effect=_fake_get):
+            res = _rt.fetch_job_posting_from_url(
+                "https://cambiumlearning.wd1.myworkdayjobs.com/en-US/camb/job/Technical-Project-Manager-II_REQ-4735/apply?source=LinkedIn"
+            )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["source"], "workday_api")
+        self.assertEqual(res["company"], "Cambium Assessment, Inc.")
+        self.assertEqual(res["role"], "Technical Project Manager II")
+        self.assertEqual(res["location"], "Remote")
+        self.assertIn("$115,000", res["salary_range"])
+        self.assertIn("implementations and integrations", res["jd_text"])
+        self.assertEqual(
+            captured_urls[0],
+            "https://cambiumlearning.wd1.myworkdayjobs.com/wday/cxs/cambiumlearning/camb/job/Technical-Project-Manager-II_REQ-4735",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
