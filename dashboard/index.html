@@ -4759,6 +4759,9 @@
     };
 
     function getCompanyLogoUrl(app) {
+      if (app && app.logo_url && /^https?:\/\//i.test(String(app.logo_url).trim())) {
+        return String(app.logo_url).trim();
+      }
       const comp = String((app && app.company) || "").trim().toLowerCase();
       if (app && app.company_domain) {
         const d = String(app.company_domain).replace(/^https?:\/\//i, "").replace(/^www\./i, "").split("/")[0].trim();
