@@ -890,6 +890,31 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         sender_local in ("no-reply", "noreply", "donotreply", "do-not-reply", "notifications", "recruiting", "talent")
         and any(sender_domain == d or sender_domain.endswith("." + d) for d in _ATS_RELAY_DOMAINS)
     )
+
+    # Filter out retail / e-commerce newsletters (e.g. "Best Sellers", "?el=newsletter", "/collections/")
+    # unless the email explicitly contains job-application / recruiting language.
+    _NEWSLETTER_MARKERS = (
+        "el=newsletter", "utm_medium=newsletter", "/collections/best-sellers",
+        "/collections/", "/products/", "best sellers", "shop now", "add to cart",
+        "free shipping", "promo code", "coupon code", "limited time offer",
+    )
+    _STRICT_HIRING_CONTEXT = (
+        "application", "applying to", "applied to", "interview", "recruiter",
+        "candidate", "talent acquisition", "hiring team", "hiring manager",
+        "offer letter", "phone screen", "discovery call", "position at", "role at",
+    )
+    combined_text = f"{subject}\n{body_clean}"
+    has_hiring_context = any(sig in combined_text for sig in _STRICT_HIRING_CONTEXT)
+    if not is_generic_ats_relay and not has_hiring_context:
+        if any(mk in combined_text for mk in _NEWSLETTER_MARKERS):
+            return None
+
+    _COMMON_WORD_BRANDS = {
+        "outside", "shared", "target", "chase", "block", "square", "apple",
+        "compass", "front", "launch", "scale", "linear", "loom", "ripple",
+        "draft", "spark", "pulse", "shift", "stride", "hatch", "branch",
+        "canopy", "spring", "summit", "mosaic", "clarity",
+    }
     wd_sender_m = re.search(
         r"([a-z0-9._%+-]+)@(?:myworkday\.com|myworkdayjobs\.com|workday\.com)\b",
         sender,
@@ -960,8 +985,13 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         is_ats_vendor_app = any(v in compact_aliases for v in _ATS_VENDOR_NAMES)
         score = 0
         # 1. Company name/alias in Subject or Sender display name (strongest signal)
-        if any(re.search(pat, subject) for _, pat in alias_patterns):
-            score += 10
+        subj_matched_aliases = [al for al, pat in alias_patterns if re.search(pat, subject)]
+        if subj_matched_aliases:
+            # If the ONLY subject match is a common English word (e.g., "outside" in "Training Outside!"),
+            # require explicit hiring/recruiting context or an ATS relay sender.
+            only_common = all(al in _COMMON_WORD_BRANDS for al in subj_matched_aliases)
+            if not only_common or is_generic_ats_relay or has_hiring_context:
+                score += 10
         # When the employer itself is an ATS vendor (e.g. Greenhouse, Ashby, Workday) and the email
         # came from a generic ATS relay (e.g. "Greenhouse <no-reply@us.greenhouse-mail.io>"),
         # ignore relay sender display/domain so other companies' ATS emails never attach to it.
@@ -1025,8 +1055,8 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
                 # Require explicit hiring / application / company-context signals
                 hiring_signals = (
                     "team at", "applying to", "applied to", "interest in",
-                    "opportunity at", "position at", "role at", "welcome to",
-                    "joining", "interview with", "application to", "application with",
+                    "opportunity at", "position at", "role at", "welcome to the team",
+                    "interview with", "application to", "application with",
                     "on behalf of", "reaching out from", "here at", "our team at",
                     "talent acquisition", "discovery call", "recruiter", "hiring",
                 )

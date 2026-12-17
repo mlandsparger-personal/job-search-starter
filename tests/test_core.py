@@ -3545,6 +3545,41 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         assert real_match is not None
         self.assertEqual(real_match["slug"], "greenhouse-senior-implementation-consultant")
 
+        # Verify marketing newsletters & common-word company aliases (e.g. "Outside") don't false-match
+        outside_apps = [
+            {
+                "slug": "gaia-gps-outside-qa-automation-engineer",
+                "company": "Gaia GPS / Outside",
+                "role": "QA Automation Engineer",
+                "status": "Rejected",
+                "job_url": "https://www.outsideinc.com/careers/",
+            }
+        ]
+        k9_msg_1 = {
+            "subject": "Do THIS With Your Dog's Toys!",
+            "from": "Team K9 Tips <yourfriends@teamk9.com>",
+            "to": "candidate@example.com",
+            "body": "https://teamk9.com/collections/best-sellers?el=newsletter Welcome to Day 3! Outside, it's freezing.",
+        }
+        k9_msg_2 = {
+            "subject": "Do THIS Before Training Outside!",
+            "from": "Team K9 Tips <yourfriends@teamk9.com>",
+            "to": "candidate@example.com",
+            "body": "Why your dog listens at home but not outside.",
+        }
+        real_outside_msg = {
+            "subject": "Thank you for applying to Outside",
+            "from": "no-reply@us.greenhouse-mail.io",
+            "to": "candidate@example.com",
+            "body": "Thank you for your application for QA Automation Engineer at Outside!",
+        }
+        self.assertIsNone(_gs.match_email_to_existing_app(k9_msg_1, outside_apps))
+        self.assertIsNone(_gs.match_email_to_existing_app(k9_msg_2, outside_apps))
+        real_out = _gs.match_email_to_existing_app(real_outside_msg, outside_apps)
+        self.assertIsNotNone(real_out)
+        assert real_out is not None
+        self.assertEqual(real_out["slug"], "gaia-gps-outside-qa-automation-engineer")
+
 
 if __name__ == "__main__":
     unittest.main()
