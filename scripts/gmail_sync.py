@@ -859,14 +859,37 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
     to_addr = (msg.get("to") or "").lower()
     body = (msg.get("body") or "")[:2000].lower()
 
-    # Strip ATS footer boilerplate so "sent via Ashby" / "powered by Greenhouse" never steals a match
+    # Strip ATS footer boilerplate so "sent via Ashby" / "powered by Greenhouse" / "© 2026 Greenhouse" never steals a match
     body_clean = re.sub(
-        r"(?:this email was sent via ashby|powered by (?:greenhouse|lever|workable|icims|smartrecruiters|rippling|paylocity))\.?.*",
+        r"(?:this email was sent via ashby|powered by (?:greenhouse|lever|workable|icims|smartrecruiters|rippling|paylocity)|©\s*\d{4}\s+greenhouse\b|\[image:\s*greenhouse recruiting\]).*",
         "",
         body,
         flags=re.I | re.S,
     )
-    sender_display = re.sub(r"<[^>]+>", "", sender).strip()
+    # Only treat text outside <...> as sender_display; bare email addresses have no display name
+    if "<" in sender and ">" in sender:
+        sender_display = re.sub(r"<[^>]+>", "", sender).strip().strip('"').strip("'")
+    else:
+        sender_display = "" if "@" in sender else sender.strip()
+    sender_email_m = re.search(r"([a-z0-9._%+-]+)@([a-z0-9.-]+)", sender)
+    sender_local = sender_email_m.group(1) if sender_email_m else ""
+    sender_domain = sender_email_m.group(2) if sender_email_m else ""
+
+    _ATS_VENDOR_NAMES = {
+        "greenhouse", "lever", "ashby", "workday", "workable", "rippling",
+        "smartrecruiters", "bamboohr", "icims", "paylocity", "paycor",
+        "jazzhr", "jobvite", "recruitee", "breezy", "taleo", "ultipro",
+    }
+    _ATS_RELAY_DOMAINS = (
+        "greenhouse-mail.io", "greenhouse.io", "ashbyhq.com", "hire.lever.co",
+        "lever.co", "myworkday.com", "myworkdayjobs.com", "workablemail.com",
+        "rippling.com", "smartrecruiters.com", "bamboohr.com", "icims.com",
+        "paylocity.com", "recruitingbypaycor.com", "applytojob.com",
+    )
+    is_generic_ats_relay = (
+        sender_local in ("no-reply", "noreply", "donotreply", "do-not-reply", "notifications", "recruiting", "talent")
+        and any(sender_domain == d or sender_domain.endswith("." + d) for d in _ATS_RELAY_DOMAINS)
+    )
     wd_sender_m = re.search(
         r"([a-z0-9._%+-]+)@(?:myworkday\.com|myworkdayjobs\.com|workday\.com)\b",
         sender,
@@ -934,19 +957,24 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
 
         alias_patterns = [(al, r"\b" + re.escape(al) + r"\b") for al in comp_aliases]
         compact_aliases = {re.sub(r"[^a-z0-9]+", "", al) for al in comp_aliases if len(re.sub(r"[^a-z0-9]+", "", al)) >= 4}
+        is_ats_vendor_app = any(v in compact_aliases for v in _ATS_VENDOR_NAMES)
         score = 0
         # 1. Company name/alias in Subject or Sender display name (strongest signal)
         if any(re.search(pat, subject) for _, pat in alias_patterns):
             score += 10
-        if any(re.search(pat, sender_display) or re.search(pat, to_addr) for _, pat in alias_patterns):
-            score += 10
-        # 2. Company domain in sender email, Workday tenant sender local-part, or Workday portal URL in body
-        if any(len(al) >= 4 and f"@{al}." in sender for al in comp_aliases):
-            score += 8
-        if wd_sender_local and wd_sender_local in compact_aliases:
-            score += 10
-        if wd_tenant and len(wd_tenant) >= 4 and re.search(rf"\b{re.escape(wd_tenant)}\.wd\d+\.myworkdayjobs\.com\b", body_clean):
-            score += 10
+        # When the employer itself is an ATS vendor (e.g. Greenhouse, Ashby, Workday) and the email
+        # came from a generic ATS relay (e.g. "Greenhouse <no-reply@us.greenhouse-mail.io>"),
+        # ignore relay sender display/domain so other companies' ATS emails never attach to it.
+        if not (is_ats_vendor_app and is_generic_ats_relay):
+            if any(re.search(pat, sender_display) or re.search(pat, to_addr) for _, pat in alias_patterns):
+                score += 10
+            # 2. Company domain in sender email, Workday tenant sender local-part, or Workday portal URL in body
+            if any(len(al) >= 4 and f"@{al}." in sender for al in comp_aliases):
+                score += 8
+            if wd_sender_local and wd_sender_local in compact_aliases:
+                score += 10
+            if wd_tenant and len(wd_tenant) >= 4 and re.search(rf"\b{re.escape(wd_tenant)}\.wd\d+\.myworkdayjobs\.com\b", body_clean):
+                score += 10
 
         # Tie-breaker: ONLY disambiguate role title & lifecycle stage if the company itself matched!
         role_low = (app.get("role") or "").lower()

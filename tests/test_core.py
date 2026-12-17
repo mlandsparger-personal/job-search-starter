@@ -3510,6 +3510,41 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         assert matched is not None
         self.assertEqual(matched["slug"], "cambium-new")
 
+        # Verify ATS-vendor-as-employer guard: other companies' Greenhouse ATS emails must NOT match Greenhouse
+        gh_apps = [
+            {
+                "slug": "greenhouse-senior-implementation-consultant",
+                "company": "Greenhouse",
+                "role": "Senior Implementation Consultant",
+                "status": "Applied",
+                "job_url": "https://job-boards.greenhouse.io/greenhouse/jobs/8220443",
+            }
+        ]
+        other_company_msg = {
+            "subject": "Thank you for applying to Comfrt",
+            "from": "no-reply@us.greenhouse-mail.io",
+            "to": "candidate@example.com",
+            "body": "Thanks for applying to Comfrt. We've received your application.",
+        }
+        stripe_code_msg = {
+            "subject": "Security code for your application to Stripe",
+            "from": "Greenhouse <no-reply@us.greenhouse-mail.io>",
+            "to": "candidate@example.com",
+            "body": "[image: Greenhouse Recruiting]\nCopy and paste this code: 96897555\n© 2026 Greenhouse",
+        }
+        real_gh_msg = {
+            "subject": "Thank you for applying to Greenhouse!",
+            "from": "no-reply@us.greenhouse-mail.io",
+            "to": "candidate@example.com",
+            "body": "Thank you for applying to the Senior Implementation Consultant role at Greenhouse!",
+        }
+        self.assertIsNone(_gs.match_email_to_existing_app(other_company_msg, gh_apps))
+        self.assertIsNone(_gs.match_email_to_existing_app(stripe_code_msg, gh_apps))
+        real_match = _gs.match_email_to_existing_app(real_gh_msg, gh_apps)
+        self.assertIsNotNone(real_match)
+        assert real_match is not None
+        self.assertEqual(real_match["slug"], "greenhouse-senior-implementation-consultant")
+
 
 if __name__ == "__main__":
     unittest.main()
