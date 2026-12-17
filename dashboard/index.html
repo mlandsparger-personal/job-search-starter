@@ -4754,11 +4754,16 @@
       "posthog": "posthog.com",
       "ashby": "ashbyhq.com",
       "gitlab": "gitlab.com",
-      "stripe": "stripe.com"
+      "stripe": "stripe.com",
+      "turbo": "getturbo.com"
     };
 
     function getCompanyLogoUrl(app) {
       const comp = String((app && app.company) || "").trim().toLowerCase();
+      if (app && app.company_domain) {
+        const d = String(app.company_domain).replace(/^https?:\/\//i, "").replace(/^www\./i, "").split("/")[0].trim();
+        if (d) return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`;
+      }
       if (COMPANY_DOMAIN_OVERRIDES[comp]) {
         return `https://www.google.com/s2/favicons?domain=${COMPANY_DOMAIN_OVERRIDES[comp]}&sz=64`;
       }
