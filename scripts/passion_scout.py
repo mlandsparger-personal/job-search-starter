@@ -5065,18 +5065,17 @@ SHEET_FEED_HEADERS = [
 def _load_sheet_feed_config() -> dict:
     """Read optional Google Sheet feed configuration from master/profile.json."""
     try:
-        if PROFILE_PATH.exists():
-            raw = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
-            cfg = raw.get("sheet_feed")
-            if not isinstance(cfg, dict):
-                pp = raw.get("passion_profile") if isinstance(raw.get("passion_profile"), dict) else {}
-                cfg = pp.get("sheet_feed") if isinstance(pp.get("sheet_feed"), dict) else {}
-            if isinstance(cfg, dict):
-                return {
-                    "enabled": bool(cfg.get("enabled", False)),
-                    "sheet_id": str(cfg.get("sheet_id") or "").strip(),
-                    "tab_name": str(cfg.get("tab_name") or "Command Center Feed").strip() or "Command Center Feed",
-                }
+        raw = load_profile()
+        cfg = raw.get("sheet_feed")
+        if not isinstance(cfg, dict):
+            pp = raw.get("passion_profile") if isinstance(raw.get("passion_profile"), dict) else {}
+            cfg = pp.get("sheet_feed") if isinstance(pp.get("sheet_feed"), dict) else {}
+        if isinstance(cfg, dict):
+            return {
+                "enabled": bool(cfg.get("enabled", False)),
+                "sheet_id": str(cfg.get("sheet_id") or "").strip(),
+                "tab_name": str(cfg.get("tab_name") or "Command Center Feed").strip() or "Command Center Feed",
+            }
     except Exception:
         pass
     return {"enabled": False, "sheet_id": "", "tab_name": "Command Center Feed"}
