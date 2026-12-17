@@ -402,7 +402,7 @@ _CATALOG_TOPIC_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     ),
     "sports-athletics": (
         "sports", "athletics", "college athletics", "ncaa", "football", "stadium",
-        "ticketing", "nil", "coaching", "athlete", "teamworks", "learfield",
+        "sports ticketing", "nil", "athletic coaching", "athlete", "teamworks", "learfield",
         "sidearm", "paciolan", "hudl", "sportradar", "catapult", "hawk-eye", "opendorse",
     ),
 }

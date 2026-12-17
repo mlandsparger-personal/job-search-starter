@@ -477,18 +477,32 @@ async function extractBuiltIn(page) {
     return out;
   });
 
-  return raw.map((item) => {
-    const lines = item.lines || [];
-    const salLine = lines.find((l) => /\d{2,3}\s*K/i.test(l)) || '';
-    const geoLine = lines.find((l) => /,\s*[A-Z]{2}\b|,\s*USA\b/i.test(l) && l !== item.title) || '';
-    const isRemote = lines.some((l) => /\bremote\b/i.test(l));
-    const location = isRemote
-      ? geoLine
-        ? `Remote (${geoLine})`
-        : 'Remote (United States)'
-      : geoLine || 'United States';
-    const posted = lines.find((l) => /\b\d+\s+days?\s+ago\b|\btoday\b|\byesterday\b/i.test(l)) || '';
-    return {
+  const NON_US_GEO_RE =
+    /\b(india|bengaluru|bangalore|pune|hyderabad|mumbai|chennai|gurugram|noida|united kingdom|london|germany|berlin|munich|france|paris|canada|toronto|vancouver|australia|sydney|melbourne|ireland|dublin|netherlands|amsterdam|poland|spain|italy|brazil|mexico|singapore|japan|emea|apac|latam)\b/i;
+
+  return raw
+    .filter((item) => {
+      const joined = (item.lines || []).join(' ');
+      if (NON_US_GEO_RE.test(joined) || NON_US_GEO_RE.test(item.title || '')) return false;
+      // BuiltIn global multi-location hybrid cards ("In-Office or Remote · 7 Locations") without a US state/USA
+      // frequently hide international-only roles (e.g., PUMA India)
+      const hasUsGeo = /,\s*[A-Z]{2}\b|\bUSA\b|\bUnited States\b/i.test(joined);
+      const isMultiLocHybrid = /\bIn-Office or Remote\b/i.test(joined) && /\b\d+\s+Locations?\b/i.test(joined);
+      if (isMultiLocHybrid && !hasUsGeo) return false;
+      return true;
+    })
+    .map((item) => {
+      const lines = item.lines || [];
+      const salLine = lines.find((l) => /\d{2,3}\s*K/i.test(l)) || '';
+      const geoLine = lines.find((l) => /,\s*[A-Z]{2}\b|,\s*USA\b/i.test(l) && l !== item.title) || '';
+      const isRemote = lines.some((l) => /\bremote\b/i.test(l));
+      const location = isRemote
+        ? geoLine
+          ? `Remote (${geoLine})`
+          : 'Remote (United States)'
+        : geoLine || 'United States';
+      const posted = lines.find((l) => /\b\d+\s+days?\s+ago\b|\btoday\b|\byesterday\b/i.test(l)) || '';
+      return {
       board: 'builtin',
       board_label: 'BuiltIn',
       require_direct_ats: false,
