@@ -249,6 +249,97 @@ function doPost(e) {
       return jsonOut_({ ok: true, trashed: true, fileId: fileId });
     }
 
+    if (action === "append_sheet_rows") {
+      var sheetId = String(data.sheetId || "").trim();
+      var tabName = String(data.tabName || "Command Center Feed").trim();
+      var headers = Array.isArray(data.headers) ? data.headers : [];
+      var rows = Array.isArray(data.rows) ? data.rows : [];
+      var dedupeCols = Array.isArray(data.dedupeColIndices) ? data.dedupeColIndices : [11, 8];
+
+      if (!sheetId) {
+        return jsonOut_({ ok: false, error: "Missing sheetId" });
+      }
+      var ss = SpreadsheetApp.openById(sheetId);
+      var sheet = ss.getSheetByName(tabName);
+      var createdTab = false;
+      if (!sheet) {
+        sheet = ss.insertSheet(tabName);
+        createdTab = true;
+      }
+
+      if (sheet.getLastRow() === 0 && headers.length > 0) {
+        sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+        sheet.setFrozenRows(1);
+        sheet.getRange(1, 1, 1, headers.length)
+          .setFontWeight("bold")
+          .setBackground("#1e293b")
+          .setFontColor("#f8fafc");
+      }
+
+      // Build deduplication set from existing rows (e.g. Job ID & Apply URL columns)
+      var existingKeys = {};
+      var lastRow = sheet.getLastRow();
+      var lastCol = Math.max(sheet.getLastColumn(), headers.length, 1);
+      if (lastRow > 1) {
+        var existingVals = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+        for (var r = 0; r < existingVals.length; r++) {
+          for (var c = 0; c < dedupeCols.length; c++) {
+            var idx = dedupeCols[c];
+            if (idx >= 0 && idx < existingVals[r].length) {
+              var keyVal = String(existingVals[r][idx] || "").trim().toLowerCase();
+              if (keyVal) existingKeys[idx + ":" + keyVal] = true;
+            }
+          }
+        }
+      }
+
+      var toAppend = [];
+      var skipped = 0;
+      for (var j = 0; j < rows.length; j++) {
+        var row = rows[j];
+        if (!Array.isArray(row) || row.length === 0) continue;
+        var isDup = false;
+        for (var k = 0; k < dedupeCols.length; k++) {
+          var dIdx = dedupeCols[k];
+          if (dIdx >= 0 && dIdx < row.length) {
+            var val = String(row[dIdx] || "").trim().toLowerCase();
+            if (val && existingKeys[dIdx + ":" + val]) {
+              isDup = true;
+              break;
+            }
+          }
+        }
+        if (isDup) {
+          skipped++;
+          continue;
+        }
+        for (var m = 0; m < dedupeCols.length; m++) {
+          var mIdx = dedupeCols[m];
+          if (mIdx >= 0 && mIdx < row.length) {
+            var mVal = String(row[mIdx] || "").trim().toLowerCase();
+            if (mVal) existingKeys[mIdx + ":" + mVal] = true;
+          }
+        }
+        toAppend.push(row);
+      }
+
+      if (toAppend.length > 0) {
+        var width = toAppend[0].length;
+        var startRow = sheet.getLastRow() + 1;
+        sheet.getRange(startRow, 1, toAppend.length, width).setValues(toAppend);
+      }
+
+      return jsonOut_({
+        ok: true,
+        tabName: tabName,
+        createdTab: createdTab,
+        sheetUrl: ss.getUrl() + "#gid=" + sheet.getSheetId(),
+        appended: toAppend.length,
+        skippedDuplicates: skipped,
+        totalRows: Math.max(0, sheet.getLastRow() - 1)
+      });
+    }
+
     // Default: action === "push" (create/update Google Doc)
     var doc = data.docId ? DocumentApp.openById(data.docId) : DocumentApp.create(data.title || "Tailored Document");
     var body = doc.getBody();

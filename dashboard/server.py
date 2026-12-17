@@ -1346,6 +1346,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/scout/sync-sheet":
+                from passion_scout import sync_discover_jobs_to_sheet
+                backfill = bool(body.get("backfill", False))
+                res = sync_discover_jobs_to_sheet(backfill=backfill)
+                self._send_json(res)
+                return
+
             if path == "/api/scout/feedback":
                 res = record_job_feedback(
                     job_id=str(body.get("job_id") or ""),

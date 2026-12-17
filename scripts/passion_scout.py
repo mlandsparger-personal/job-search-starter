@@ -5028,17 +5028,195 @@ def run_passion_scout(
 
         DISCOVERED_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         DISCOVERED_CACHE_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+        # Automatically append newly discovered listings to Google Sheet feed if configured
+        sheet_res = sync_discover_jobs_to_sheet(top_jobs, backfill=False)
+        payload["sheet_sync"] = sheet_res
+
         print(
             f"[{ts}] [PassionScout Audit] boards={wl_stats.get('boards_queried', 0)} "
             f"failed={wl_stats.get('boards_failed', 0)} web_raw={web_stats.get('raw_jobs', 0)} "
             f"browser={bs_stat.get('emitted', 0)}({bs_stat.get('direct_ats_resolved', 0)}ats) "
             f"scored={len(scored_jobs)} ai_ok={ai_stats.get('ai_generated', 0)}/{ai_stats.get('attempted', 0)} "
-            f"fallback={ai_stats.get('fallback', 0)} duration={duration_sec}s",
+            f"fallback={ai_stats.get('fallback', 0)} sheet_appended={sheet_res.get('appended', 0)} duration={duration_sec}s",
             flush=True,
         )
         return payload
     finally:
         _SCOUT_SCAN_LOCK.release()
+
+
+SHEET_FEED_HEADERS = [
+    "Date Discovered",
+    "Company",
+    "Job Title",
+    "Domain",
+    "Fit Score",
+    "Salary",
+    "Location",
+    "Source / ATS",
+    "Apply URL",
+    "Why It Fits",
+    "Status",
+    "Job ID",
+]
+
+
+def _load_sheet_feed_config() -> dict:
+    """Read optional Google Sheet feed configuration from master/profile.json."""
+    try:
+        if PROFILE_PATH.exists():
+            raw = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+            cfg = raw.get("sheet_feed")
+            if not isinstance(cfg, dict):
+                pp = raw.get("passion_profile") if isinstance(raw.get("passion_profile"), dict) else {}
+                cfg = pp.get("sheet_feed") if isinstance(pp.get("sheet_feed"), dict) else {}
+            if isinstance(cfg, dict):
+                return {
+                    "enabled": bool(cfg.get("enabled", False)),
+                    "sheet_id": str(cfg.get("sheet_id") or "").strip(),
+                    "tab_name": str(cfg.get("tab_name") or "Command Center Feed").strip() or "Command Center Feed",
+                }
+    except Exception:
+        pass
+    return {"enabled": False, "sheet_id": "", "tab_name": "Command Center Feed"}
+
+
+def _job_to_sheet_row(job: dict, discovered_date: str = "") -> List[str]:
+    """Convert a discovered job dict into a 12-column row for Command Center Feed."""
+    date_val = str(job.get("posted_at") or "").strip() or discovered_date or datetime.date.today().isoformat()
+    fit_num = job.get("fit_score")
+    fit_str = f"{int(round(float(fit_num)))}%" if isinstance(fit_num, (int, float)) else str(fit_num or "")
+    domain = str(job.get("domain_name") or job.get("domain_id") or "General Tech").strip()
+    url = str(job.get("url") or job.get("job_url") or "").strip()
+    why = str(job.get("scout_note") or job.get("recommended_track_label") or job.get("track_label") or "").strip()
+    status = "Tracked" if job.get("already_tracked") else "New"
+    return [
+        date_val,
+        str(job.get("company") or "").strip(),
+        str(job.get("role") or "").strip(),
+        domain,
+        fit_str,
+        str(job.get("salary_range") or "").strip(),
+        str(job.get("location") or "").strip(),
+        str(job.get("source") or "").strip(),
+        url,
+        why,
+        status,
+        str(job.get("id") or "").strip(),
+    ]
+
+
+def sync_discover_jobs_to_sheet(
+    jobs: Optional[List[dict]] = None,
+    backfill: bool = False,
+) -> dict:
+    """
+    Append newly discovered jobs (or all active Discover jobs when backfill=True)
+    to the configured Google Sheet tab via the GoogleDriveBridge.gs Apps Script webhook.
+    Deduplicates both locally (sync_state.json) and remotely (Apps Script Job ID / URL check).
+    """
+    cfg = _load_sheet_feed_config()
+    if not cfg.get("enabled") or not cfg.get("sheet_id"):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "Google Sheet feed is not configured or disabled in master/profile.json",
+            "appended": 0,
+        }
+
+    if jobs is None:
+        cached = load_cached_discovered_jobs()
+        jobs = list(cached.get("jobs") or [])
+
+    if not jobs:
+        return {"ok": True, "skipped": True, "reason": "No discovered jobs to sync", "appended": 0}
+
+    sync_state = load_sync_state()
+    synced_ids = set(str(x) for x in (sync_state.get("sheet_synced_job_ids") or []) if x)
+    today_iso = datetime.date.today().isoformat()
+
+    pending_jobs: List[dict] = []
+    for job in jobs:
+        jid = str(job.get("id") or "").strip()
+        url = str(job.get("url") or job.get("job_url") or "").strip()
+        dedupe_key = jid or url
+        if not dedupe_key:
+            continue
+        if not backfill and dedupe_key in synced_ids:
+            continue
+        pending_jobs.append(job)
+
+    if not pending_jobs:
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "All discovered jobs are already synced to Google Sheet",
+            "appended": 0,
+        }
+
+    try:
+        from gdrive_sync import get_webhook_url
+        webhook_url = get_webhook_url()
+    except Exception as exc:
+        return {"ok": False, "skipped": False, "error": f"Google webhook not configured: {exc}", "appended": 0}
+
+    rows = [_job_to_sheet_row(j, discovered_date=today_iso) for j in pending_jobs]
+    payload = {
+        "action": "append_sheet_rows",
+        "sheetId": cfg["sheet_id"],
+        "tabName": cfg["tab_name"],
+        "headers": SHEET_FEED_HEADERS,
+        "rows": rows,
+        "dedupeColIndices": [11, 8],  # Job ID (col 12) and Apply URL (col 9)
+    }
+
+    try:
+        req = urllib.request.Request(
+            webhook_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "JobSearchCommandCenter/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[{now_iso()}] [SheetFeed Warning] Failed to push {len(rows)} rows: {exc}", flush=True)
+        return {"ok": False, "skipped": False, "error": str(exc), "appended": 0}
+
+    if not isinstance(res, dict) or not res.get("ok"):
+        err = (res.get("error") if isinstance(res, dict) else "Invalid response") or "Apps Script error"
+        return {"ok": False, "skipped": False, "error": str(err), "appended": 0}
+
+    # Record synced IDs in sync_state so subsequent scans only POST brand-new listings
+    existing_list = list(sync_state.get("sheet_synced_job_ids") or [])
+    existing_set = set(existing_list)
+    for j in pending_jobs:
+        k = str(j.get("id") or j.get("url") or j.get("job_url") or "").strip()
+        if k and k not in existing_set:
+            existing_list.append(k)
+            existing_set.add(k)
+    sync_state["sheet_synced_job_ids"] = existing_list[-2000:]
+    sync_state["last_sheet_sync_at"] = now_iso()
+    save_sync_state(sync_state)
+
+    appended = int(res.get("appended", 0))
+    skipped_dups = int(res.get("skippedDuplicates", 0))
+    print(
+        f"[{now_iso()}] [SheetFeed] tab='{cfg['tab_name']}' appended={appended} "
+        f"skipped_dups={skipped_dups} total_rows={res.get('totalRows', 0)} backfill={bool(backfill)}",
+        flush=True,
+    )
+    return {
+        "ok": True,
+        "skipped": False,
+        "tab_name": res.get("tabName") or cfg["tab_name"],
+        "created_tab": bool(res.get("createdTab", False)),
+        "sheet_url": res.get("sheetUrl") or f"https://docs.google.com/spreadsheets/d/{cfg['sheet_id']}/edit",
+        "appended": appended,
+        "skipped_duplicates": skipped_dups,
+        "total_rows": int(res.get("totalRows", 0)),
+    }
 
 
 def run_morning_scout_digest(force: bool = False, test: bool = False) -> dict:
@@ -5195,8 +5373,13 @@ def main() -> int:
     parser.add_argument("--domains", default="", help="Comma-separated domain IDs to process with --auto-populate-watchlist")
     parser.add_argument("--max-per-domain", type=int, default=8, help="Max new boards to add per domain (default: 8)")
     parser.add_argument("--dry-run", action="store_true", help="Discover and verify without saving to master/profile.json")
+    parser.add_argument("--sync-sheet", action="store_true", help="Push unsynced Discover jobs to configured Google Sheet tab")
+    parser.add_argument("--backfill-sheet", action="store_true", help="Backfill all active Discover jobs to configured Google Sheet tab")
     args = parser.parse_args()
 
+    if args.sync_sheet or args.backfill_sheet:
+        print(json.dumps(sync_discover_jobs_to_sheet(backfill=bool(args.backfill_sheet)), indent=2))
+        return 0
     if args.auto_populate_watchlist:
         dom_ids = [d.strip() for d in str(args.domains or "").split(",") if d.strip()]
         res = agent_auto_populate_watchlists(

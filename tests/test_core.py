@@ -3580,6 +3580,73 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         assert real_out is not None
         self.assertEqual(real_out["slug"], "gaia-gps-outside-qa-automation-engineer")
 
+        # Verify Discover -> Google Sheet feed row mapping, deduplication, and backfill
+        import passion_scout as _ps
+        fake_jobs = [
+            {
+                "id": "ashby-acme-123",
+                "company": "Acme EdTech",
+                "role": "Partner Solutions Engineer",
+                "domain_name": "EdTech",
+                "fit_score": 92,
+                "salary_range": "$125,000 - $145,000",
+                "location": "Remote",
+                "source": "Ashby (Acme)",
+                "url": "https://jobs.ashbyhq.com/acme/123",
+                "scout_note": "Strong K-12 integration fit.",
+                "posted_at": "2026-12-17",
+                "already_tracked": False,
+            }
+        ]
+        posted_payloads = []
+
+        class _FakeResp:
+            def read(self) -> bytes:
+                return json.dumps({
+                    "ok": True,
+                    "tabName": "Command Center Feed",
+                    "createdTab": True,
+                    "appended": 1,
+                    "skippedDuplicates": 0,
+                    "totalRows": 1,
+                }).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        def _fake_urlopen(req, timeout=45):
+            posted_payloads.append(json.loads(req.data.decode("utf-8")))
+            return _FakeResp()
+
+        fake_state: dict = {}
+        with (
+            mock.patch.object(_ps, "_load_sheet_feed_config", return_value={"enabled": True, "sheet_id": "sheet-abc", "tab_name": "Command Center Feed"}),
+            mock.patch.object(_ps, "load_sync_state", side_effect=lambda: dict(fake_state)),
+            mock.patch.object(_ps, "save_sync_state", side_effect=lambda s: fake_state.update(s)),
+            mock.patch("gdrive_sync.get_webhook_url", return_value="https://script.google.com/macros/s/test/exec"),
+            mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen),
+        ):
+            r1 = _ps.sync_discover_jobs_to_sheet(fake_jobs, backfill=False)
+            self.assertTrue(r1["ok"])
+            self.assertEqual(r1["appended"], 1)
+            self.assertEqual(len(posted_payloads), 1)
+            self.assertEqual(posted_payloads[0]["action"], "append_sheet_rows")
+            self.assertEqual(posted_payloads[0]["rows"][0][1], "Acme EdTech")
+            self.assertEqual(posted_payloads[0]["rows"][0][11], "ashby-acme-123")
+
+            # Second regular call should skip already-synced job locally without POSTing
+            r2 = _ps.sync_discover_jobs_to_sheet(fake_jobs, backfill=False)
+            self.assertTrue(r2["skipped"])
+            self.assertEqual(len(posted_payloads), 1)
+
+            # Backfill call should re-POST and let the Sheet dedupe
+            r3 = _ps.sync_discover_jobs_to_sheet(fake_jobs, backfill=True)
+            self.assertTrue(r3["ok"])
+            self.assertEqual(len(posted_payloads), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
