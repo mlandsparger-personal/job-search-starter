@@ -4976,7 +4976,11 @@
         refreshPreview("appResearchEditor");
         const mirror = document.getElementById("preview-interviewResearchMirror");
         if (mirror) mirror.innerHTML = renderMarkdownToHtml(data.company_research || "");
-        notify("Populated Company Research, Tech Stack & Contacts!");
+        if (data.company_domain) {
+          await loadState(true);
+          renderAppList();
+        }
+        notify(data.company_domain ? `Populated Company Research & found logo domain (${data.company_domain})!` : "Populated Company Research, Tech Stack & Contacts!");
       } catch (e) {
         alert("Research error: " + e);
       } finally {

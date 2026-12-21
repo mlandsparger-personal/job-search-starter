@@ -607,6 +607,14 @@ def start_gmail_auto_poller() -> None:
                 msg = str(exc)
                 print(f"[{now_iso()}] [Auto-Poller Warning] {msg}", flush=True)
                 interval_mins = 120 if "too many times" in msg.lower() else 20
+            try:
+                from company_identity import backfill_missing_domains
+
+                n_dom = backfill_missing_domains(limit=3)
+                if n_dom:
+                    print(f"[{now_iso()}] [CompanyIdentity] Resolved logo domain for {n_dom} application(s)", flush=True)
+            except Exception as exc:
+                print(f"[{now_iso()}] [CompanyIdentity Warning] {str(exc)[:140]}", flush=True)
             time.sleep(interval_mins * 60)
 
     t = threading.Thread(target=_poller_loop, name="GmailAutoPoller", daemon=True)
@@ -2077,7 +2085,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     use_web=True,
                 )
                 (app_dir / "company-research.md").write_text(research_md, encoding="utf-8")
-                self._send_json({"ok": True, "company_research": research_md})
+                found_domain = ""
+                try:
+                    from company_identity import resolve_company_domain, apply_company_domain
+
+                    ident = resolve_company_domain(
+                        rec.get("company") or slug,
+                        job_url=rec.get("job_url") or "",
+                        jd_text=jd_txt,
+                        known_website=rec.get("company_website") or "",
+                    )
+                    found_domain = ident.get("domain") or ""
+                    if found_domain:
+                        apply_company_domain(rec.get("company") or slug, found_domain, ident.get("website") or "", force=True)
+                except Exception as exc:
+                    print(f"[{now_iso()}] [CompanyIdentity Warning] {str(exc)[:140]}", flush=True)
+                self._send_json({"ok": True, "company_research": research_md, "company_domain": found_domain})
                 return
 
             if path.startswith("/api/app/") and path.endswith("/status"):

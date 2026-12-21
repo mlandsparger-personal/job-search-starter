@@ -32,6 +32,7 @@ _os.environ.setdefault("JOB_SEARCH_AI_QUOTA_FILE", str(Path(_tf.gettempdir()) / 
 
 import datetime  # noqa: E402
 import interview_engine  # noqa: E402
+import company_identity  # noqa: E402
 import gmail_sync  # noqa: E402
 import log_auditor  # noqa: E402
 import passion_scout  # noqa: E402
@@ -1132,6 +1133,32 @@ class InterviewAutoCompleteTests(unittest.TestCase):
         self.assertEqual(ia["round_status"], "completed")
         self.assertFalse(ia["needs_action"])
         self.assertEqual(ia["status"], "Round 1 Completed")
+
+
+class CompanyIdentityTests(unittest.TestCase):
+    def test_candidates_prefer_signals_over_guesses(self) -> None:
+        c = company_identity.candidate_domains(
+            "Western Governors University",
+            job_url="https://wgu.wd5.myworkdayjobs.com/External/job/x",
+        )
+        self.assertEqual(c[0], "wgu.com")
+        c = company_identity.candidate_domains(
+            "Leap", job_url="https://jobs.ashbyhq.com/leap/abc", jd_text="Learn more at https://www.leap.com today"
+        )
+        self.assertEqual(c[0], "leap.com")
+        self.assertNotIn("ashbyhq.com", c)
+
+    def test_clean_name_and_registrable_domain(self) -> None:
+        self.assertEqual(company_identity.clean_company_name("PACKSIZE LLC"), "PACKSIZE")
+        self.assertEqual(company_identity.clean_company_name("Cordial Experience Inc"), "Cordial Experience")
+        self.assertEqual(company_identity.registrable_domain("careers.acme.com"), "acme.com")
+        self.assertEqual(company_identity.registrable_domain("jobs.acme.co.uk"), "acme.co.uk")
+
+    def test_resolve_only_returns_verified_domain(self) -> None:
+        with mock.patch.object(company_identity, "verify_domain", side_effect=lambda d, c: d == "packsize.com"):
+            res = company_identity.resolve_company_domain("PACKSIZE LLC", use_web_search=False)
+            self.assertEqual(res["domain"], "packsize.com")
+            self.assertEqual(company_identity.resolve_company_domain("Nope Corp", use_web_search=False)["domain"], "")
 
 
 if __name__ == "__main__":
