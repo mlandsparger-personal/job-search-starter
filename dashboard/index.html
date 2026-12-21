@@ -4762,7 +4762,10 @@
       if (app && app.logo_url && /^https?:\/\//i.test(String(app.logo_url).trim())) {
         return String(app.logo_url).trim();
       }
-      const comp = String((app && app.company) || "").trim().toLowerCase();
+      const comp = String((app && app.company) || "").trim().toLowerCase()
+        .replace(/[.,]/g, "")
+        .replace(/\s+(llc|l l c|inc|incorporated|corp|corporation|co|company|ltd|limited|plc|gmbh|lp|llp)$/i, "")
+        .trim();
       if (app && app.company_domain) {
         const d = String(app.company_domain).replace(/^https?:\/\//i, "").replace(/^www\./i, "").split("/")[0].trim();
         if (d) return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`;
@@ -4777,6 +4780,11 @@
           const genericAts = ["greenhouse.io", "lever.co", "ashbyhq.com", "paylocity.com", "myworkdayjobs.com", "workday.com", "icims.com", "smartrecruiters.com", "linkedin.com"];
           if (!genericAts.some(g => host.endsWith(g))) {
             return `https://www.google.com/s2/favicons?domain=${host}&sz=64`;
+          }
+          // Workday tenant subdomain (e.g. packsize.wd108.myworkdayjobs.com) usually matches the company domain.
+          const wd = host.match(/^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/i);
+          if (wd && wd[1]) {
+            return `https://www.google.com/s2/favicons?domain=${wd[1].toLowerCase()}.com&sz=64`;
           }
         }
       } catch (e) {}
