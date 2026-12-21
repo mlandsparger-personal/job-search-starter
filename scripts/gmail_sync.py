@@ -582,6 +582,10 @@ Respond with ONLY the single lowercase category word and nothing else."""
             if proc.returncode != 0 or not raw_out or has_err_fn(raw_out):
                 err_src = (proc.stderr or raw_out or "").strip().splitlines()
                 err_msg = err_src[0][:160] if err_src else f"exit code {proc.returncode}"
+                try:
+                    resume_tailor.note_ai_cli_error(cli_name, err_msg)
+                except Exception:
+                    pass
                 print(
                     f"[GmailSync AI Warning] {cli_name} failed: {err_msg}",
                     flush=True,

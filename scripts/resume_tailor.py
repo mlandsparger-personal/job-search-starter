@@ -749,6 +749,53 @@ def _resolve_agy_gemini_model(agy_bin: str, force_refresh: bool = False) -> str:
         return ""
 
 
+_AI_QUOTA_FILE = Path(
+    os.environ.get("JOB_SEARCH_AI_QUOTA_FILE") or (Path(tempfile.gettempdir()) / "job-search-ai-quota.json")
+)
+_AI_QUOTA_DEFAULT_COOLDOWN_SEC = 15 * 60
+_AI_QUOTA_RESET_RE = re.compile(
+    r"resets?\s+in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?", re.IGNORECASE
+)
+
+
+def parse_ai_quota_reset_seconds(text: str) -> Optional[int]:
+    """Parse `Resets in 1h16m59s` style text; return seconds, or None if absent."""
+    m = _AI_QUOTA_RESET_RE.search(text or "")
+    if not m or not any(m.groups()):
+        return None
+    h, mi, s = (int(g) if g else 0 for g in m.groups())
+    return h * 3600 + mi * 60 + s
+
+
+def note_ai_cli_error(cli_name: str, err_text: str, now: Optional[float] = None) -> bool:
+    """
+    Record an `agy` quota exhaustion so later calls skip it until the quota resets.
+    Returns True when a cooldown was recorded.
+    """
+    if Path(str(cli_name)).name != "agy" or "quota" not in (err_text or "").lower():
+        return False
+    now = time.time() if now is None else now
+    secs = parse_ai_quota_reset_seconds(err_text)
+    cooldown = (secs + 30) if secs is not None else _AI_QUOTA_DEFAULT_COOLDOWN_SEC
+    try:
+        _AI_QUOTA_FILE.write_text(
+            json.dumps({"blocked_until": now + cooldown, "noted_at": now}), encoding="utf-8"
+        )
+    except OSError:
+        return False
+    return True
+
+
+def ai_quota_blocked_seconds(now: Optional[float] = None) -> int:
+    """Seconds remaining until `agy` quota is expected to reset (0 when not blocked)."""
+    now = time.time() if now is None else now
+    try:
+        until = float(json.loads(_AI_QUOTA_FILE.read_text(encoding="utf-8")).get("blocked_until", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+    return max(0, int(until - now))
+
+
 def _build_ai_cli_candidates(
     prompt: str,
     pref: str = "auto",
@@ -791,6 +838,9 @@ def _build_ai_cli_candidates(
     else:
         # Omit deprecated standalone gemini fallback in auto mode when agy is installed.
         order = ("agy", "claude") if agy_bin else ("claude", "gemini")
+    if ai_quota_blocked_seconds() > 0:
+        # `agy` quota is exhausted; skip it until the reset instead of hammering it.
+        cmd_map.pop("agy", None)
     return [cmd_map[name] for name in order if name in cmd_map]
 
 
@@ -869,6 +919,7 @@ def _run_local_ai_cli(
                     flush=True,
                 )
                 err_low = err_msg.lower()
+                note_ai_cli_error(cli_name, err_msg)
                 is_quota = "quota" in err_low or "rate limit" in err_low
                 is_timeout = (not is_quota) and ("print timeout" in err_low or "timed out" in err_low)
                 if is_timeout and attempt + 1 < attempts:

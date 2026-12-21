@@ -27,6 +27,8 @@ from unittest import mock
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
+import os as _os, tempfile as _tf  # noqa: E402
+_os.environ.setdefault("JOB_SEARCH_AI_QUOTA_FILE", str(Path(_tf.gettempdir()) / "job-search-ai-quota-test.json"))
 
 import gmail_sync  # noqa: E402
 import log_auditor  # noqa: E402
@@ -1077,6 +1079,38 @@ class TestAiOptOutEnforcement(unittest.TestCase):
 
         self.assertIsNone(res_none)
         self.assertEqual(len(calls), 2)
+
+
+class AiQuotaBackoffTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = mock.patch.object(resume_tailor, "_AI_QUOTA_FILE", Path(self.tmp.name) / "q.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_parse_reset_seconds(self) -> None:
+        msg = "error: Individual quota reached. Resets in 1h16m59s."
+        self.assertEqual(resume_tailor.parse_ai_quota_reset_seconds(msg), 4619)
+        self.assertEqual(resume_tailor.parse_ai_quota_reset_seconds("Resets in 8m45s"), 525)
+        self.assertEqual(resume_tailor.parse_ai_quota_reset_seconds("Resets in 20m39s."), 1239)
+        self.assertIsNone(resume_tailor.parse_ai_quota_reset_seconds("some other error"))
+
+    def test_quota_error_blocks_agy_until_reset(self) -> None:
+        self.assertEqual(resume_tailor.ai_quota_blocked_seconds(), 0)
+        self.assertFalse(resume_tailor.note_ai_cli_error("agy", "timed out"))
+        self.assertFalse(resume_tailor.note_ai_cli_error("gemini", "quota reached"))
+        self.assertTrue(resume_tailor.note_ai_cli_error("/x/agy", "Individual quota reached. Resets in 5m0s.", now=1000.0))
+        self.assertEqual(resume_tailor.ai_quota_blocked_seconds(now=1100.0), 230)
+        self.assertEqual(resume_tailor.ai_quota_blocked_seconds(now=1400.0), 0)
+
+    def test_candidates_skip_agy_only_while_blocked(self) -> None:
+        kw = dict(prompt="p", pref="auto", agy_bin="/x/agy", claude_bin="/x/claude")
+        self.assertEqual(len(resume_tailor._build_ai_cli_candidates(**kw)), 2)
+        resume_tailor.note_ai_cli_error("agy", "quota reached. Resets in 10m")
+        cmds = resume_tailor._build_ai_cli_candidates(**kw)
+        self.assertEqual([Path(c[0]).name for c in cmds], ["claude"])
+        self.assertEqual(resume_tailor._build_ai_cli_candidates(prompt="p", pref="auto", agy_bin="/x/agy"), [])
 
 
 if __name__ == "__main__":

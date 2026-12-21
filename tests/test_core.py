@@ -21,6 +21,8 @@ from unittest import mock
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
+import os as _os, tempfile as _tf  # noqa: E402
+_os.environ.setdefault("JOB_SEARCH_AI_QUOTA_FILE", str(Path(_tf.gettempdir()) / "job-search-ai-quota-test.json"))
 sys.path.insert(0, str(ROOT_DIR / "dashboard"))
 
 import interview_engine  # noqa: E402

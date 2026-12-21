@@ -3948,6 +3948,10 @@ def _run_fast_ai_cli(prompt: str, timeout_sec: int = 35) -> Optional[str]:
             if proc.returncode != 0:
                 err_line = (proc.stderr or proc.stdout or "").strip().splitlines()[0][:180] if (proc.stderr or proc.stdout or "").strip() else ""
                 if err_line:
+                    try:
+                        resume_tailor.note_ai_cli_error(cli_name, err_line)
+                    except Exception:
+                        pass
                     print(
                         f"[{now_iso()}] [PassionScout AI Warning] {cli_name} exited {proc.returncode}: {_scrub_pii(err_line)}",
                         flush=True,

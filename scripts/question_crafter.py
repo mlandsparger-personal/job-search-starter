@@ -840,6 +840,7 @@ def _try_local_ai_with_status(prompt: str, timeout_sec: int = 75) -> Tuple[Optio
             err_src = (proc.stderr or out or "").strip().splitlines()
             if err_src:
                 last_err = f"{cli_name} unavailable ({err_src[0][:110]})"
+                resume_tailor.note_ai_cli_error(cli_name, err_src[0])
                 print(
                     f"[{now_iso()}] [QuestionCrafter AI Warning] {cli_name} exited {proc.returncode}: {err_src[0][:160]}",
                     flush=True,
