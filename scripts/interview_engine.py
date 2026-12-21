@@ -970,6 +970,49 @@ def ensure_interviews_list(app: dict) -> list:
     return rounds
 
 
+_ROUND_DT_DATE_RE = re.compile(r"([A-Za-z]{3,9})\.?\s+(\d{1,2}),\s*(\d{4})")
+_ROUND_DT_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
+_ROUND_AUTO_COMPLETE_GRACE = datetime.timedelta(hours=1)
+
+
+def _round_end_datetime(sched: str) -> Optional[datetime.datetime]:
+    """
+    Best-effort parse of labels like `Fri, Dec 18, 2026 @ 11:00 AM - 11:30 AM MST` into the
+    (naive, local-time) END of the interview. Returns None for placeholders such as
+    `Confirmed (see invite)`. Date-only labels end at 11:59 PM that day.
+    """
+    m = _ROUND_DT_DATE_RE.search(sched or "")
+    if not m:
+        return None
+    try:
+        month = datetime.datetime.strptime(m.group(1)[:3].title(), "%b").month
+        day_dt = datetime.datetime(int(m.group(3)), month, int(m.group(2)))
+    except ValueError:
+        return None
+    times = _ROUND_DT_TIME_RE.findall((sched or "")[m.end():])
+    if not times:
+        return day_dt.replace(hour=23, minute=59)
+    hh, mm, ap = times[-1]
+    hour = int(hh) % 12 + (12 if ap.upper() == "PM" else 0)
+    return day_dt.replace(hour=hour, minute=int(mm))
+
+
+def auto_complete_past_rounds(rounds: list, now: Optional[datetime.datetime] = None) -> bool:
+    """Mark `Scheduled` rounds whose parsed end time has passed as `Completed`. Returns True if changed."""
+    now = now or datetime.datetime.now()
+    changed = False
+    for r in rounds:
+        if (r.get("status") or "").lower() != "scheduled":
+            continue
+        end = _round_end_datetime(r.get("scheduled_datetime") or "")
+        if end and now > end + _ROUND_AUTO_COMPLETE_GRACE:
+            r["status"] = "Completed"
+            r["auto_completed"] = True
+            r["updated_at"] = now_iso()
+            changed = True
+    return changed
+
+
 def sync_interview_action_summary(app: dict) -> dict:
     """
     Keep `app["interview_action"]` synchronized with the latest active round in `app["interviews"]`
@@ -979,6 +1022,7 @@ def sync_interview_action_summary(app: dict) -> dict:
     ia = app.setdefault("interview_action", {})
     if not rounds:
         return ia
+    auto_complete_past_rounds(rounds)
 
     # Prefer latest Scheduled, else latest Needs Scheduling, else latest Completed
     scheduled = [r for r in rounds if (r.get("status") or "").lower() == "scheduled"]
@@ -991,6 +1035,7 @@ def sync_interview_action_summary(app: dict) -> dict:
 
     ia["active_round"] = r_num
     ia["total_rounds"] = len(rounds)
+    ia["round_status"] = r_status
     ia["scheduled_datetime"] = sched_dt
     if active.get("meeting_link"):
         ia["scheduling_links"] = [active["meeting_link"]]

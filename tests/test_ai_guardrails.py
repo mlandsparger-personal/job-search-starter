@@ -30,6 +30,8 @@ sys.path.insert(0, str(ROOT_DIR / "scripts"))
 import os as _os, tempfile as _tf  # noqa: E402
 _os.environ.setdefault("JOB_SEARCH_AI_QUOTA_FILE", str(Path(_tf.gettempdir()) / "job-search-ai-quota-test.json"))
 
+import datetime  # noqa: E402
+import interview_engine  # noqa: E402
 import gmail_sync  # noqa: E402
 import log_auditor  # noqa: E402
 import passion_scout  # noqa: E402
@@ -1111,6 +1113,25 @@ class AiQuotaBackoffTests(unittest.TestCase):
         cmds = resume_tailor._build_ai_cli_candidates(**kw)
         self.assertEqual([Path(c[0]).name for c in cmds], ["claude"])
         self.assertEqual(resume_tailor._build_ai_cli_candidates(prompt="p", pref="auto", agy_bin="/x/agy"), [])
+
+
+class InterviewAutoCompleteTests(unittest.TestCase):
+    def test_past_scheduled_round_auto_completes(self) -> None:
+        now = datetime.datetime(2026, 12, 21, 9, 0)
+        rounds = [
+            {"round": 1, "status": "Scheduled", "scheduled_datetime": "Fri, Dec 18, 2026 @ 11:00 AM - 11:30 AM MST"},
+            {"round": 2, "status": "Scheduled", "scheduled_datetime": "Tue, Dec 22, 2026 @ 2:00 PM MST"},
+            {"round": 3, "status": "Scheduled", "scheduled_datetime": "Confirmed (see invite)"},
+        ]
+        self.assertTrue(interview_engine.auto_complete_past_rounds(rounds, now=now))
+        self.assertEqual([r["status"] for r in rounds], ["Completed", "Scheduled", "Scheduled"])
+
+    def test_summary_reports_completed_round_status(self) -> None:
+        app = {"interviews": [{"round": 1, "status": "Completed", "scheduled_datetime": "Fri, Dec 18, 2026 @ 11:00 AM MST"}]}
+        ia = interview_engine.sync_interview_action_summary(app)
+        self.assertEqual(ia["round_status"], "completed")
+        self.assertFalse(ia["needs_action"])
+        self.assertEqual(ia["status"], "Round 1 Completed")
 
 
 if __name__ == "__main__":

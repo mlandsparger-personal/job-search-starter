@@ -1733,7 +1733,8 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
         for u in res.get("unmatched_companies") or []:
             self.assertTrue(u.get("reason"))
 
-    def test_interview_confirmation_email_updates_round_time_timezone_link_and_gmail_url(self) -> None:
+    @mock.patch("interview_engine.auto_complete_past_rounds", return_value=False)  # fixture dates are fixed
+    def test_interview_confirmation_email_updates_round_time_timezone_link_and_gmail_url(self, _no_auto_complete) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             apps_dir = root / "applications"

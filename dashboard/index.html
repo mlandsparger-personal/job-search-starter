@@ -4862,12 +4862,16 @@
         const sClass = statusBadgeClass(app.status);
         const appliedInfo = app.applied_date ? `Applied ${app.applied_date}` : "Not applied yet";
         const emailCount = app.email_count || 0;
-        const isScheduledCard = !isDemo && !isRejected && !urgent && app.interview_action && app.interview_action.scheduled_datetime;
+        const iaRs = ((app.interview_action || {}).round_status || "scheduled");
+        const isScheduledCard = !isDemo && !isRejected && !urgent && app.interview_action && app.interview_action.scheduled_datetime && iaRs === "scheduled";
+        const isCompletedCard = !isDemo && !isRejected && !urgent && app.interview_action && iaRs === "completed";
         const urgentTag = urgent
           ? `<div style="margin-top:6px;font-size:11px;color:var(--warn);font-weight:600;display:flex;align-items:center;gap:4px;">${uiIcon("zap", true)} <span>Action Required: Schedule Interview</span></div>`
           : (isScheduledCard
             ? `<div style="margin-top:6px;font-size:11px;color:var(--success);font-weight:600;display:flex;align-items:center;gap:4px;">${uiIcon("calendar", true)} <span>Interview Scheduled · ${escapeHtml(app.interview_action.scheduled_datetime)}</span></div>`
-            : "");
+            : (isCompletedCard
+              ? `<div style="margin-top:6px;font-size:11px;color:var(--text-muted, #888);font-weight:600;display:flex;align-items:center;gap:4px;">${uiIcon("calendar", true)} <span>Round ${app.interview_action.active_round || 1} Completed · awaiting next steps</span></div>`
+              : ""));
         let outreachTag = "";
         let companyDisplay = app.company;
         if (isDemo) {
@@ -9726,7 +9730,7 @@
           return;
         }
       }
-      if (!ia || (ia.dismissed_banner && !ia.needs_action) || (!ia.needs_action && !ia.scheduled_datetime)) {
+      if (!ia || (ia.dismissed_banner && !ia.needs_action) || (!ia.needs_action && !ia.scheduled_datetime) || ["completed", "on hold"].includes(ia.round_status || "")) {
         banner.style.display = "none";
         return;
       }
