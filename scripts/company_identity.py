@@ -84,6 +84,21 @@ def candidate_domains(
         m = re.match(r"^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$", host)
         if m:
             add(f"{m.group(1)}.com")
+        elif host in (
+            "jobs.ashbyhq.com",
+            "boards.greenhouse.io",
+            "job-boards.greenhouse.io",
+            "jobs.lever.co",
+            "careers.kula.ai",
+            "apply.workable.com",
+            "jobs.smartrecruiters.com",
+        ):
+            path_parts = [p for p in urllib.parse.urlparse(job_url).path.split("/") if p]
+            if path_parts:
+                ats_slug = re.sub(r"[^a-z0-9-]", "", path_parts[0].lower())
+                if len(ats_slug) >= 3:
+                    for tld in ("com", "io", "co", "ai", "org"):
+                        add(f"{ats_slug}.{tld}")
         elif not cr._is_ats_or_mailer_domain(host):
             add(host)
 

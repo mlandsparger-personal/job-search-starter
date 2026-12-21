@@ -1147,6 +1147,10 @@ class CompanyIdentityTests(unittest.TestCase):
         )
         self.assertEqual(c[0], "leap.com")
         self.assertNotIn("ashbyhq.com", c)
+        c2 = company_identity.candidate_domains(
+            "Openloop", job_url="https://jobs.ashbyhq.com/openloophealth/d1e8a8c6-8205-4057-8e5d-597c9df3f724"
+        )
+        self.assertEqual(c2[0], "openloophealth.com")
 
     def test_clean_name_and_registrable_domain(self) -> None:
         self.assertEqual(company_identity.clean_company_name("PACKSIZE LLC"), "PACKSIZE")

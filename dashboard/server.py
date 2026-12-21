@@ -2076,16 +2076,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 rec = load_application_record(slug)
                 jd_path = app_dir / "job-description.md"
                 jd_txt = jd_path.read_text(encoding="utf-8") if jd_path.exists() else ""
-                research_md = generate_company_research(
-                    company=rec.get("company") or slug,
-                    role=rec.get("role") or "Role",
-                    job_url=rec.get("job_url") or "",
-                    jd_text=jd_txt,
-                    timeline_events=load_timeline(slug),
-                    use_web=True,
-                )
-                (app_dir / "company-research.md").write_text(research_md, encoding="utf-8")
-                found_domain = ""
+                known_site = str(rec.get("company_website") or "").strip()
+                if not known_site and rec.get("company_domain"):
+                    known_site = f"https://{str(rec['company_domain']).strip().removeprefix('https://').removeprefix('http://')}"
+                found_domain = str(rec.get("company_domain") or "").strip()
                 try:
                     from company_identity import resolve_company_domain, apply_company_domain
 
@@ -2093,13 +2087,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         rec.get("company") or slug,
                         job_url=rec.get("job_url") or "",
                         jd_text=jd_txt,
-                        known_website=rec.get("company_website") or "",
+                        known_website=known_site,
                     )
-                    found_domain = ident.get("domain") or ""
-                    if found_domain:
-                        apply_company_domain(rec.get("company") or slug, found_domain, ident.get("website") or "", force=True)
+                    if ident.get("domain"):
+                        found_domain = ident["domain"]
+                        known_site = ident.get("website") or f"https://www.{found_domain}"
+                        apply_company_domain(rec.get("company") or slug, found_domain, known_site, force=True)
                 except Exception as exc:
                     print(f"[{now_iso()}] [CompanyIdentity Warning] {str(exc)[:140]}", flush=True)
+                research_md = generate_company_research(
+                    company=rec.get("company") or slug,
+                    role=rec.get("role") or "Role",
+                    job_url=rec.get("job_url") or "",
+                    jd_text=jd_txt,
+                    timeline_events=load_timeline(slug),
+                    use_web=True,
+                    known_website=known_site,
+                )
+                (app_dir / "company-research.md").write_text(research_md, encoding="utf-8")
                 self._send_json({"ok": True, "company_research": research_md, "company_domain": found_domain})
                 return
 
