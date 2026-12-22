@@ -82,8 +82,11 @@ def candidate_domains(
     host = _host_of(job_url)
     if host:
         m = re.match(r"^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$", host)
+        m_bamboo = re.match(r"^([a-z0-9-]+)\.bamboohr\.(?:com|co\.uk)$", host)
         if m:
             add(f"{m.group(1)}.com")
+        elif m_bamboo:
+            add(f"{m_bamboo.group(1)}.com")
         elif host in (
             "jobs.ashbyhq.com",
             "boards.greenhouse.io",

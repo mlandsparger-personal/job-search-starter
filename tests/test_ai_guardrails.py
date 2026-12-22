@@ -1166,6 +1166,22 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertIsNotNone(matched)
         self.assertEqual(matched["slug"], "cordial-experience-inc-senior-solutions-engineer")
 
+    def test_fetch_bamboohr_job_parses_detail_api(self) -> None:
+        sample_json = (
+            '{"result":{"jobOpening":{"jobOpeningName":"Technical Enablement Lead",'
+            '"atsLocation":{"city":"Anywhere, USA","state":"Illinois","country":"United States"},'
+            '"compensation":"175k+ Negotiable",'
+            '"description":"<p>About SafetyChain: ' + ("x" * 160) + '</p>"}}}'
+        )
+        with mock.patch.object(resume_tailor, "_http_get_text", return_value=sample_json):
+            res = resume_tailor.fetch_job_posting_from_url("https://safetychain.bamboohr.com/careers/196")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["source"], "bamboohr_api")
+        self.assertEqual(res["company"], "SafetyChain")
+        self.assertEqual(res["role"], "Technical Enablement Lead")
+        self.assertEqual(res["salary_range"], "175k+ Negotiable")
+        self.assertIn("Anywhere, USA", res["location"])
+
     def test_clean_name_and_registrable_domain(self) -> None:
         self.assertEqual(company_identity.clean_company_name("PACKSIZE LLC"), "PACKSIZE")
         self.assertEqual(company_identity.clean_company_name("Cordial Experience Inc"), "Cordial Experience")

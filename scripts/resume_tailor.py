@@ -495,6 +495,73 @@ def _fetch_paycor_newton_job(url: str) -> dict:
     return {}
 
 
+def _fetch_bamboohr_job(url: str) -> dict:
+    """Fetch structured job posting details from BambooHR's public `/careers/<id>/detail` JSON API."""
+    m = re.match(
+        r"^https?://([a-z0-9-]+)\.(bamboohr\.(?:com|co\.uk))/careers/(\d+)(?:/detail)?(?:/|\?.*)?$",
+        (url or "").strip(),
+        re.I,
+    )
+    if not m:
+        return {}
+    tenant, domain, job_id = m.group(1).lower(), m.group(2).lower(), m.group(3)
+    api_url = f"https://{tenant}.{domain}/careers/{job_id}/detail"
+    try:
+        raw = _http_get_text(api_url, accept="application/json", timeout=10)
+        data = json.loads(raw)
+        res_obj = data.get("result") if isinstance(data, dict) else {}
+        jo = res_obj.get("jobOpening") if isinstance(res_obj, dict) else {}
+        if not isinstance(jo, dict) or not jo:
+            return {}
+        desc_html = str(jo.get("description") or "")
+        jd_plain = _strip_html(html.unescape(desc_html)).strip()
+        if len(jd_plain) < 120:
+            return {}
+        role = str(jo.get("jobOpeningName") or "").strip()
+        loc_obj = jo.get("location") or {}
+        ats_loc = jo.get("atsLocation") or {}
+        loc_parts = []
+        for src in (loc_obj, ats_loc):
+            if not isinstance(src, dict):
+                continue
+            parts = [str(src.get(k) or "").strip() for k in ("city", "state", "country") if str(src.get(k) or "").strip()]
+            if parts:
+                loc_parts = parts
+                break
+        location = ", ".join(dict.fromkeys(loc_parts))
+        if not location and "remote" in jd_plain.lower():
+            location = "Remote"
+        salary = str(jo.get("compensation") or "").strip() or extract_salary_from_text(jd_plain)
+
+        company = ""
+        m_brand = re.search(
+            r"\b(?:At|About|Join|with)\s+([A-Z][A-Za-z0-9&.\-]*(?:\s+[A-Z][A-Za-z0-9&.\-]*){0,3})\b",
+            jd_plain[:800],
+        )
+        if m_brand:
+            cand = m_brand.group(1).strip().rstrip(".,;:")
+            if re.sub(r"[^a-z0-9]", "", cand.lower()) == re.sub(r"[^a-z0-9]", "", tenant):
+                company = cand
+        if not company:
+            # Also scan for exact CamelCase occurrence of tenant anywhere in the JD
+            m_cc = re.search(rf"\b({re.escape(tenant)})\b", jd_plain, re.I)
+            company = m_cc.group(1) if m_cc else tenant.replace("-", " ").title()
+
+        return {
+            "ok": True,
+            "company": company,
+            "role": role,
+            "location": location,
+            "salary_range": salary,
+            "jd_text": jd_plain[:12000],
+            "source": "bamboohr_api",
+            "error": "",
+        }
+    except Exception:
+        pass
+    return {}
+
+
 def fetch_job_posting_from_url(url: str) -> dict:
     """
     Fetch structured job posting details (company, role, location, salary_range, jd_text)
@@ -505,7 +572,7 @@ def fetch_job_posting_from_url(url: str) -> dict:
         return {"ok": False, "company": "", "role": "", "location": "", "salary_range": "", "jd_text": "", "source": "none", "error": "Invalid or missing URL"}
 
     # Try ATS-specific APIs first
-    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job, _fetch_workday_job, _fetch_paycor_newton_job):
+    for fetcher in (_fetch_ashby_job, _fetch_greenhouse_job, _fetch_lever_job, _fetch_workable_job, _fetch_workday_job, _fetch_paycor_newton_job, _fetch_bamboohr_job):
         res = fetcher(clean_url)
         if res.get("ok") and len(res.get("jd_text", "")) >= 120:
             return res
