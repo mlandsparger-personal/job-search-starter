@@ -802,7 +802,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
                     self.send_header("Access-Control-Expose-Headers", "ETag")
                 self.send_header("Content-Length", "0")
-                self.end_headers()
+                try:
+                    self.end_headers()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
                 return
             cache_control = "no-cache"
 
@@ -812,22 +815,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
             headers.append(("Content-Encoding", "gzip"))
             headers.append(("Vary", "Accept-Encoding"))
 
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Cache-Control", cache_control)
-        if cors_origin:
-            self.send_header("Access-Control-Allow-Origin", cors_origin)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
-            self.send_header("Access-Control-Expose-Headers", "ETag")
-            self.send_header("Vary", "Origin")
-        if etag:
-            self.send_header("ETag", etag)
-        for k, v in headers:
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", cache_control)
+            if cors_origin:
+                self.send_header("Access-Control-Allow-Origin", cors_origin)
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+                self.send_header("Access-Control-Expose-Headers", "ETag")
+                self.send_header("Vary", "Origin")
+            if etag:
+                self.send_header("ETag", etag)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _send_json(self, payload: dict, status: int = 200, enable_etag: bool = False) -> None:
         body = json.dumps(payload).encode("utf-8")
