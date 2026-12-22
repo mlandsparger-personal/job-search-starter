@@ -300,6 +300,12 @@ def classify_email(subject: str, sender: str, body: str) -> str:
         "move forward with another candidate",
         "moving forward with another candidate",
         "moved forward with another candidate",
+        "move forward with a candidate",
+        "moving forward with a candidate",
+        "moved forward with a candidate",
+        "more closely meets the position",
+        "more closely match the position",
+        "keep you in mind for future roles",
         "regret to share",
         "best in finding the right opportunity",
         "best of luck in your job search",
@@ -963,6 +969,11 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         job_url_str = (app.get("job_url") or "").strip()
         for dom_alias in _extract_custom_job_domain_alias(job_url_str):
             _add_alias(dom_alias)
+        comp_dom = str(app.get("company_domain") or "").strip().lower().removeprefix("www.")
+        if comp_dom and "." in comp_dom:
+            dom_lbl = re.sub(r"[^a-z0-9]+", "", comp_dom.split(".")[0])
+            if len(dom_lbl) >= 4 and dom_lbl not in _ATS_VENDOR_NAMES:
+                _add_alias(dom_lbl)
         wd_tenant = _extract_workday_tenant(job_url_str)
         if wd_tenant:
             _add_alias(wd_tenant)
@@ -1064,7 +1075,7 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
                     "on behalf of", "reaching out from", "here at", "our team at",
                     "talent acquisition", "discovery call", "recruiter", "hiring",
                 )
-                if any(sig in snippet for sig in hiring_signals):
+                if is_generic_ats_relay or any(sig in snippet for sig in hiring_signals):
                     b_score = 3 + (5 if (role_low and len(role_low) >= 4 and role_low in body_clean) else 0)
                     if b_score > best_score:
                         best_score = b_score
@@ -1120,7 +1131,7 @@ def _sync_gmail_inbox_unlocked(days: int = 30, auto_discover: bool = True, max_t
         f'OR "your application was sent to" OR "application was sent to" OR "your update from" '
         f'OR "invite you to interview" OR "schedule an interview" OR "phone screen" '
         f'OR "calendly.com" OR "goodtime.io" '
-        f'OR from:greenhouse.io OR from:lever.co OR from:myworkdayjobs.com OR from:myworkday.com '
+        f'OR from:greenhouse.io OR from:greenhouse-mail.io OR from:lever.co OR from:myworkdayjobs.com OR from:myworkday.com '
         f'OR from:ashbyhq.com OR from:icims.com OR from:smartrecruiters.com OR from:workable.com '
         f'OR from:jobs-noreply@linkedin.com'
         f')'

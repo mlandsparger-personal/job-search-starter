@@ -1152,6 +1152,20 @@ class CompanyIdentityTests(unittest.TestCase):
         )
         self.assertEqual(c2[0], "openloophealth.com")
 
+    def test_greenhouse_mail_rejection_classification_and_match(self) -> None:
+        subj = "Cordial Application Follow Up"
+        sender = "no-reply@us.greenhouse-mail.io"
+        body = (
+            "Hello Matt - Thank you for taking the time to learn about Cordial and the Senior Solutions Engineer "
+            "position. We have decided to move forward with a candidate that more closely meets the position "
+            "requirements and needs of our team.\n\nAll the best,\n\nCordial Experience Inc."
+        )
+        self.assertEqual(gmail_sync.classify_email(subj, sender, body), "rejection")
+        apps = [{"slug": "cordial-experience-inc-senior-solutions-engineer", "company": "Cordial Experience Inc", "role": "Senior Solutions Engineer", "status": "Applied"}]
+        matched = gmail_sync.match_email_to_existing_app({"subject": subj, "from": sender, "body": body}, apps)
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["slug"], "cordial-experience-inc-senior-solutions-engineer")
+
     def test_clean_name_and_registrable_domain(self) -> None:
         self.assertEqual(company_identity.clean_company_name("PACKSIZE LLC"), "PACKSIZE")
         self.assertEqual(company_identity.clean_company_name("Cordial Experience Inc"), "Cordial Experience")
