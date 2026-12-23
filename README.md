@@ -1,23 +1,24 @@
 # Job Search Command Center
 
-[![Quality Gates & E2E CI](https://github.com/YOUR_GITHUB_USER/job-search-starter-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GITHUB_USER/job-search-starter-starter/actions/workflows/ci.yml)
+[![Quality Gates & E2E CI](https://github.com/mlandsparger-personal/job-search-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/mlandsparger-personal/job-search-starter/actions/workflows/ci.yml)
 ![Python 3.10+ (Zero Dependencies)](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776AB?logo=python&logoColor=white)
 ![Automated Checks](https://img.shields.io/badge/Checks-99%2B%20(57%20Unit%20%C2%B7%2035%20AI%20Evals%20%C2%B7%207%20E2E)-2EA043)
 ![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-0969DA)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue)
 
-A **local-first, zero-dependency job search workbench, resume tailoring engine, Passion Job Scout, Multi-Round Interview Hub, and configurable State Unemployment Work Search tracker** — built with Python 3 standard library and vanilla HTML/CSS/JS to demonstrate **production QA discipline, negative testing, and guardrailed AI-assisted engineering**.
+A **local-first, zero-dependency job search workbench, resume tailoring engine, Passion Job Scout, Multi-Round Interview Hub, and configurable State Unemployment Work Search tracker** — built with Python 3 standard library and vanilla HTML/CSS/JS to demonstrate **production QA discipline, negative testing, cost control** (deterministic-first fallback + quota-aware backoff), **human-in-the-loop review** (side-by-side preview + thumbs-up/down feedback), and **guardrailed AI-assisted engineering**.
 
 > ### 2-Minute Reviewer Tour (For Hiring Managers & Engineers)
-
-[demo-walkthrough.webm](https://github.com/user-attachments/assets/c68025df-2230-46de-8899-de9f8856d4e1)
-
 > Skimming without cloning? Start with these 5 artifacts:
 > 1. **[`docs/TEST_STRATEGY.md`](docs/TEST_STRATEGY.md)** — Risk-based 5-layer test pyramid, negative/adversarial testing philosophy, zero-flake CI isolation, and release exit criteria.
 > 2. **[`docs/AI_ENGINEERING_PLAYBOOK.md`](docs/AI_ENGINEERING_PLAYBOOK.md)** — Deterministic-first architecture, canonical anti-hallucination validation, XML prompt-injection fencing, and quota-aware AI backoff.
 > 3. **[`tests/test_ai_guardrails.py`](tests/test_ai_guardrails.py)** — 35 offline adversarial AI evals (<1s runtime, zero live API dependency).
-> 4. **[`CLAUDE.md`](CLAUDE.md)** — Repository context layer & invariants governing AI coding agents.
+> 4. **[`CLAUDE.md`](CLAUDE.md)** — Reusable context layer & enablement pattern enforcing security invariants and engineering standards so AI-assisted workflows stay auditable across contributors.
 > 5. **[`examples/greengrid-energy/`](examples/greengrid-energy/)** — Sanitized sample output (`analysis.md`, `resume.md`, `cover-letter.md`, and `quality-gate-output.txt`) so you can inspect generated artifacts directly on GitHub.
+
+### 26-Second Walkthrough (Workspace Creation + Live Quality Gates)
+
+https://github.com/user-attachments/assets/c68025df-2230-46de-8899-de9f8856d4e1
 
 ---
 
@@ -55,6 +56,15 @@ flowchart LR
     VAL -- "Hallucination / Quota Error" --> DET
     DET --> CI
 ```
+
+### Offline AI Eval Scorecard (35 Evals · <1s · Zero Live API Calls)
+- **Hallucination & Integrity:** Blocks fabricated employers, dropped required sections, and truncated drafts against canonical `master/master-resume.md` (`_validate_tailored_resume`), falling back deterministically.
+- **Prompt Injection & Data Leakage:** Verifies `<untrusted_*>` XML breakout stripping, secret/webhook/PII redaction, and strict enum enforcement across scraped JDs, emails, and logs.
+- **Reliability & Pipeline Safety:** Verifies quota-exhaustion cooldown backoff (`Resets in ...`), corrupt quota state fail-open (`0s`), conditional `"If not, ..."` false-positive rejection guards, and global AI opt-out (`0` subprocess calls).
+
+### Observability & AI Instrumentation (`scripts/log_auditor.py`)
+- **Per-Invocation Telemetry:** AI runners emit structured log lines tracking elapsed latency, prompt character size, attempt count, `ai_ok` vs. deterministic `fallback` ratios (`[PassionScout Audit] boards=78 ... ai_ok=10/10 fallback=0 duration=68.5s`), guardrail rejections, and quota-cooldown events.
+- **Automated Self-Triage:** Incremental watermarked log auditing deduplicates recurring warnings/errors into Markdown bug reports with severity classification (`P1–P3`), reopened counters, and optional twice-daily root-cause reviews.
 
 ### Real Defects Caught & Prevented by Automated Gates
 
