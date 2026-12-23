@@ -217,7 +217,7 @@ def _search_web_company(
                 info["website"] = ""
 
     # 2. Query DuckDuckGo HTML search for snippets + website discovery
-    query = urllib.parse.quote(f'"{company}" company product software')
+    query = urllib.parse.quote(f'"{company}" official website')
     ddg_url = f"https://html.duckduckgo.com/html/?q={query}"
     try:
         page = _http_get(ddg_url, timeout=9)
