@@ -16,7 +16,7 @@ A **local-first, zero-dependency job search workbench, resume tailoring engine, 
 > 4. **[`CLAUDE.md`](CLAUDE.md)** — Reusable context layer & enablement pattern enforcing security invariants and engineering standards so AI-assisted workflows stay auditable across contributors.
 > 5. **[`examples/greengrid-energy/`](examples/greengrid-energy/)** — Sanitized sample output (`analysis.md`, `resume.md`, `cover-letter.md`, and `quality-gate-output.txt`) so you can inspect generated artifacts directly on GitHub.
 
-### 26-Second Walkthrough (Workspace Creation + Live Quality Gates)
+### 27-Second Walkthrough (Workspace Creation + Live Quality Gates)
 
 https://github.com/user-attachments/assets/c68025df-2230-46de-8899-de9f8856d4e1
 
