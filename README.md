@@ -2,6 +2,12 @@
 
 A **local-first, zero-dependency job search workbench, resume tailoring engine, Passion Job Scout, Multi-Round Interview Hub, and configurable State Unemployment Work Search tracker** — built cleanly with Python 3 standard library and vanilla HTML/CSS/JS so it runs out of the box with no `pip install` or virtual environment required.
 
+> ### How It's Guardrailed & Tested (AI-Assisted Engineering Standard)
+> Built to demonstrate production-grade software quality when integrating AI into real workflows:
+> - **Deterministic-First, AI-Optional Core:** Every feature runs 100% deterministically in pure Python stdlib. Optional local AI CLIs (`agy`, `claude`, `gemini`) are strictly additive, sandboxed in an empty temp directory, protected by **quota-aware cooldown backoff**, and fall back automatically on any error.
+> - **Anti-Hallucination & Prompt-Injection Guardrails:** AI-tailored resumes are programmatically validated against canonical `master/master-resume.md` (`_validate_tailored_resume` rejects fabricated employers or dropped sections). Untrusted job descriptions and emails are XML-fenced and scrubbed for PII/secrets; the app **never** auto-submits applications or sends outbound emails autonomously.
+> - **5-Layer Test Pyramid & Release Gates (93+ automated checks):** **54** security & core unit tests (`tests/test_core.py`) · **33** offline AI guardrail evals (`tests/test_ai_guardrails.py`) · **6** isolated Playwright Chromium E2E flows (`tests/e2e/dashboard.spec.js`) · static syntax & secret-hygiene scans — enforced via `.githooks/pre-commit`, GitHub Actions CI, and a live in-app **Run Quality Gates Now** button.
+
 ![Guided Setup Wizard & Resume Importer](docs/screenshots/setup-wizard.png)
 
 ---
@@ -9,9 +15,10 @@ A **local-first, zero-dependency job search workbench, resume tailoring engine, 
 ## Features at a Glance
 
 - **Built-In 5-Step Guided Setup Wizard**: Upload your existing **`.pdf` or `.docx` resume** to convert it locally into ATS-friendly Markdown with live side-by-side preview, auto-fill your profile, customize role tracks, pick your state work-search agency, and wire optional integrations.
-- **Role-Specific Resume Tailoring & Pure-Python PDF/DOCX Exports**: Automatically selects the highest-matching track (`master/tracks/*.md`), calculates ATS keyword fit scores, and generates `.docx` + `.pdf` resumes and cover letters per application.
-- **Passion Job Scout & Feedback Loop**: Scans public ATS boards (**Greenhouse**, **Ashby**, **Lever**, **Workable**, **Rippling**) plus open remote job boards (**Remotive**, **Jobicy**, **Arbeitnow**, **We Work Remotely**), scores roles on both **Skill Fit** and **Domain Passion Fit**, and tunes future results from thumbs-up / thumbs-down feedback.
-- **Full Pipeline & Multi-Round Interview Hub**: Tracks every application stage (`Saved`, `Tailoring`, `Ready to Apply`, `Applied`, `Recruiter Screen`, `Interviewing`, `On Hold`, `Offer`, `Rejected`, `Archived`) with inline edits, full lifecycle event management, `interview-prep.md` packets, and analytics.
+- **Role-Specific Resume Tailoring & Pure-Python PDF/DOCX Exports**: Automatically selects the highest-matching track (`master/tracks/*.md`), calculates ATS keyword fit scores, scrapes structured job postings across **Ashby, Greenhouse, Lever, Workable, Workday, Paycor, and BambooHR**, and generates `.docx` + `.pdf` resumes and cover letters per application.
+- **Passion Job Scout & Feedback Loop**: Scans public ATS boards (**Greenhouse**, **Ashby**, **Lever**, **Workable**, **Rippling**, **SmartRecruiters**, **BambooHR**) plus open remote job boards (**Remotive**, **Jobicy**, **Arbeitnow**, **We Work Remotely**), scores roles on both **Skill Fit** and **Domain Passion Fit**, and tunes future results from thumbs-up / thumbs-down feedback.
+- **Full Pipeline, Multi-Round Interview Hub & STAR Story Bank**: Tracks every application stage (`Saved`, `Tailoring`, `Ready to Apply`, `Applied`, `Recruiter Screen`, `Interviewing`, `On Hold`, `Offer`, `Rejected`, `Archived`) with auto-completing past interview rounds, `interview-prep.md` packets, grounded Q&A drafting, company domain/logo resolution, and velocity analytics.
+- **Automated Log Auditing & Self-Triage**: Incremental server log auditor (`scripts/log_auditor.py`) tracks recurring warnings/errors into Markdown bug reports with optional twice-daily root-cause reviews via `launchd`.
 - **Configurable State Unemployment Work Search Reports**: Built-in presets for **Generic / Any State**, **Utah (DWS)**, **California (EDD)**, **Texas (TWC)**, **New York (DOL)**, **Colorado (CDLE)**, and **Washington (ESD)**, plus custom portal URL and weekly quota configuration.
 
 ![Pipeline & Velocity Analytics](docs/screenshots/pipeline.png)
@@ -93,7 +100,7 @@ In **Setup -> Step 3** (or under `master/tracks/` and `master/cover-letter-templ
 
 #### Passion Job Scout (`Discover -> Interests & Watchlist`)
 - Set your **Career North Star**, **Preferred Role Archetypes**, **Minimum Base Salary**, and **Excluded Industries**.
-- Configure weighted **Interest Domains** (`weight: 1–5`) and add any company public ATS board (**Greenhouse**, **Ashby**, **Lever**, **Workable**, **Rippling**) to your **Watchlist**.
+- Configure weighted **Interest Domains** (`weight: 1–5`) and add any company public ATS board (**Greenhouse**, **Ashby**, **Lever**, **Workable**, **Rippling**, **SmartRecruiters**, **BambooHR**) to your **Watchlist**.
 - Use the thumbs-up / thumbs-down buttons on discovered jobs to tune future scoring.
 
 #### State Unemployment Work Search Report (`Work Search -> Configure State Agency`)
@@ -125,18 +132,19 @@ Everything works completely locally with zero integrations. Enable any of the fo
 5. Click **Deploy**, grant the requested Google Drive & Gmail permissions, and copy the Web App URL (`https://script.google.com/macros/s/.../exec`).
 6. Paste the URL into **Setup -> Step 5B -> Apps Script Web App URL** (optionally add your Master Google Doc URL/ID and Drive Folder ID) and click **Save Gmail / Drive Bridge Settings**.
 
-#### C. Gemini / Claude Local AI CLI & Safety Guardrails
+#### C. Local AI CLI (`agy`, `claude`, or `gemini`) & Safety Guardrails
 - **Zero-API Default**: If no AI CLI is installed (or if you select **Deterministic Only** in **Setup -> Step 5C**), resume tailoring, cover letters, ATS scoring, company research, and Q&A crafting run 100% deterministically in pure Python.
-- **Optional Local CLI Integration (`gemini` or `claude`)**:
-  - Install Google's [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`gemini` in PATH) or [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude` in PATH) and authenticate locally.
-  - Configure preference (`Auto`, `Gemini CLI`, `Claude CLI`, or `Deterministic Only`) in **Setup -> Step 5C** (stored in `master/profile.json -> ai_settings`).
+- **Optional Local CLI Integration (`agy`, `claude`, or `gemini`)**:
+  - Install Antigravity CLI (`agy`), [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`), or [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`gemini`) and authenticate locally.
+  - Configure preference (`Auto`, `Claude CLI`, `Gemini CLI`, or `Deterministic Only`) in **Setup -> Step 5C** (stored in `master/profile.json -> ai_settings`).
+  - **Quota-Aware Backoff**: If a local CLI reports quota exhaustion (`Resets in ...`), the runner records a cooldown and automatically routes callers to deterministic fallbacks until reset.
 - **Privacy & Anti-Hallucination Guardrails**:
   - **No auto-submission or autonomous emails**: The system never submits forms or sends emails on your behalf unless you explicitly click Send/Draft.
   - **Canonical employer validation**: AI-tailored resumes are programmatically checked against `master/master-resume.md` (`_validate_tailored_resume`) — if an AI draft invents or drops employers/sections, it is rejected and falls back cleanly to deterministic tailoring.
   - **Untrusted job text sandboxing**: External job descriptions scraped from public boards are scrubbed and fenced before AI analysis so prompt injections cannot inspect local profile/resume files or trigger write actions.
 
 #### D. Optional 24/7 macOS Service (`launchd`) & Remote Access (Tailscale + Google OAuth)
-- Keep the dashboard and 10-minute Gmail poller running continuously on macOS login using the bundled `launchd` template (`scripts/com.jobsearch.commandcenter.plist`):
+- Keep the dashboard, Gmail poller, and twice-daily log auditor running continuously on macOS login using the bundled `launchd` templates (`scripts/com.jobsearch.commandcenter.plist` and `scripts/com.jobsearch.commandcenter.bugreview.plist`):
   ```bash
   ./scripts/service.sh install
   ./scripts/service.sh status
@@ -150,43 +158,52 @@ Everything works completely locally with zero integrations. Enable any of the fo
 ```text
 job-search-starter/
 ├── dashboard/
-│   ├── server.py               # Stdlib ThreadingHTTPServer, API routes & background pollers
-│   └── index.html              # Command Center SPA (Dark/Light themes, 5-Step Setup Wizard)
-├── scripts/
-│   ├── resume_importer.py      # Zero-dependency local PDF/DOCX/MD/TXT -> Markdown converter
-│   ├── job_manager.py          # Application CRUD, dynamic track loader, ATS fit scorer, timeline
-│   ├── build_docs.py           # Pure-Python OOXML DOCX & Chrome/fallback PDF exporter
-│   ├── resume_tailor.py        # URL scraper, deterministic & local-AI tailoring + validator
-│   ├── company_researcher.py   # Web search & role-aligned talking points generator
-│   ├── passion_scout.py        # Multi-board scanner, two-axis fit scorer & feedback loop
-│   ├── interview_engine.py     # Scheduling link parser, prep kit & reply drafter
-│   ├── unemployment_report.py  # Configurable state UI work-search & BAM audit generator
-│   ├── gmail_sync.py           # Gmail correspondence classifier & timeline sync
-│   ├── gdrive_sync.py          # Google Docs / Drive two-way sync helper
-│   ├── slack_notify.py         # Slack Block Kit alert & digest dispatcher
-│   ├── run_quality_gates.py    # Unified pre-commit / release gate runner & CLI
-│   ├── service.sh              # macOS launchd service controller
-│   ├── GoogleDriveBridge.gs    # Personal Google Apps Script Web App bridge
-│   └── com.jobsearch.commandcenter.plist
+│   ├── server.py                             # Stdlib ThreadingHTTPServer, API routes & background pollers
+│   └── index.html                            # Command Center SPA (Dark/Light themes, 5-Step Setup Wizard)
+├── scripts/                                  # 24 modular scripts & templates (Python stdlib + Node/Playwright helpers)
+│   ├── apply_helper.py                       # Browser autofill script & application Q&A packet generator
+│   ├── browser_scout.js                      # Headless Playwright scraper for JS-rendered ATS career boards
+│   ├── build_docs.py                         # Pure-Python OOXML DOCX & Chrome/fallback PDF exporter
+│   ├── company_identity.py                   # Multi-signal company domain & logo resolver (ATS slugs, tenants, web verify)
+│   ├── company_researcher.py                 # Live web search & role-aligned talking points generator
+│   ├── email_sender.py                       # Recruiter outreach drafter & verified company contact discovery
+│   ├── gdrive_sync.py                        # Google Docs / Drive two-way sync helper
+│   ├── gmail_sync.py                         # Gmail correspondence classifier (deterministic + AI) & timeline sync
+│   ├── interview_engine.py                   # Scheduling link parser, auto-completing rounds, prep kit & reply drafter
+│   ├── job_discovery.py                      # Multi-ATS & remote board aggregator (Greenhouse, Ashby, Lever, BambooHR, etc.)
+│   ├── job_manager.py                        # Application CRUD, dynamic track loader, ATS fit scorer & timeline engine
+│   ├── log_auditor.py                        # Incremental server log auditor, Markdown bug tracker & deep root-cause review
+│   ├── passion_scout.py                      # Two-axis (Skill + Passion) job scout, morning digest & feedback loop
+│   ├── question_crafter.py                   # Grounded application Q&A & company-specific response drafter
+│   ├── resume_importer.py                    # Zero-dependency local PDF/DOCX/MD/TXT -> Markdown converter
+│   ├── resume_tailor.py                      # Multi-ATS URL scraper, deterministic/AI tailoring, quota backoff & validator
+│   ├── run_quality_gates.py                  # Unified pre-commit / release gate runner & CLI
+│   ├── service.sh                            # macOS launchd service & bug-review timer controller
+│   ├── slack_notify.py                       # Slack Block Kit alert & digest dispatcher
+│   ├── story_bank.py                         # STAR interview story bank & behavioral prep matcher
+│   ├── unemployment_report.py                # Configurable state UI work-search & BAM audit generator
+│   ├── GoogleDriveBridge.gs                  # Personal Google Apps Script Web App bridge
+│   ├── com.jobsearch.commandcenter.plist     # macOS launchd background service template
+│   └── com.jobsearch.commandcenter.bugreview.plist  # Twice-daily launchd bug-review timer template
 ├── master/
-│   ├── master-resume.md        # Your canonical Markdown resume
-│   ├── cover-letter-template.md# Baseline cover letter template
-│   ├── profile.json            # Candidate profile, state UI settings, Passion Scout & AI config
-│   └── tracks/                 # Specialized Markdown resume tracks per target role
-├── applications/               # Per-job workspaces (tailored docs, timelines, exports)
+│   ├── master-resume.md                      # Your canonical Markdown resume
+│   ├── cover-letter-template.md              # Baseline cover letter template
+│   ├── profile.json                          # Candidate profile, state UI settings, Passion Scout & AI config
+│   └── tracks/                               # Specialized Markdown resume tracks per target role
+├── applications/                             # Per-job workspaces (tailored docs, timelines, exports)
 ├── tests/
-│   ├── test_core.py            # Stdlib unit tests (security boundaries, importer, ATS)
-│   ├── test_ai_guardrails.py   # Offline AI evals (anti-hallucination, injection, PII scrub)
+│   ├── test_core.py                          # 54 stdlib unit tests (security boundaries, importer, ATS, interviews)
+│   ├── test_ai_guardrails.py                 # 33 offline AI evals (anti-hallucination, injection, quota backoff, ATS APIs)
 │   └── e2e/
-│       ├── ephemeral_server.py # Isolated temp-dir test server launcher for E2E
-│       └── dashboard.spec.js   # Playwright headless Chromium end-to-end specs
+│       ├── ephemeral_server.py               # Isolated temp-dir test server launcher for E2E
+│       └── dashboard.spec.js                 # 6 Playwright headless Chromium end-to-end specs
 ├── .githooks/
-│   └── pre-commit              # Fast pre-commit quality gate (<2s)
+│   └── pre-commit                            # Fast pre-commit quality gate (<3s)
 ├── .github/workflows/
-│   └── ci.yml                  # GitHub Actions CI (unit + AI evals + Playwright E2E)
+│   └── ci.yml                                # GitHub Actions CI (unit + AI evals + Playwright E2E)
 ├── package.json
 ├── playwright.config.js
-└── tracker/                    # Local applications.json & tracker.csv state
+└── tracker/                                  # Local applications.json & tracker.csv state
 ```
 
 ---
@@ -206,15 +223,15 @@ This project treats a personal job-search tool with production quality disciplin
 
 | Layer | Suite / Script | What It Verifies | Command |
 | :--- | :--- | :--- | :--- |
-| **1. Static & Syntax** | `run_quality_gates.py` (`syntax`) | Python `py_compile`, inline JS `node --check`, shell `zsh -n`/`bash -n` | `python3 scripts/run_quality_gates.py --fast` |
-| **2. Security & Core Unit** | `tests/test_core.py` (10 tests) | SSRF IP/hostname blocks, `/files/` allowlist traversal, CSRF origin checks, DOCX parser, ATS fit scoring, state agency presets | `python3 -m unittest tests/test_core.py -v` |
-| **3. AI Guardrail Evals** | `tests/test_ai_guardrails.py` (12 offline evals) | Rejecting fabricated employers & falling back deterministically, XML prompt-injection fencing, PII/secret redaction, strict email enum output, and global AI CLI opt-out (`subprocess.run` called 0 times) | `python3 -m unittest tests/test_ai_guardrails.py -v` |
-| **4. Secret & Hygiene Scan** | `run_quality_gates.py` (`hygiene`) | Scans codebase/configs for private keys, Slack webhooks, Apps Script tokens, OAuth secrets, and restricted flags | `python3 scripts/run_quality_gates.py --fast` |
+| **1. Static & Syntax** | `run_quality_gates.py` (`syntax`) | Python `py_compile` (25 files), inline Dashboard JS & `browser_scout.js` (`node --check`), shell `zsh -n`/`bash -n` | `python3 scripts/run_quality_gates.py --fast` |
+| **2. Security & Core Unit** | `tests/test_core.py` (54 tests) | SSRF IP/hostname blocks, `/files/` allowlist traversal, CSRF origin checks, DOCX parser, ATS fit scoring, email classification, interview parsing, state agency presets | `python3 -m unittest tests/test_core.py -v` |
+| **3. AI Guardrail Evals** | `tests/test_ai_guardrails.py` (33 offline evals) | Rejecting fabricated employers & falling back deterministically, XML prompt-injection fencing, PII/secret redaction, strict email enum output, quota-aware AI backoff, ATS API fetchers, and global AI CLI opt-out (`subprocess.run` called 0 times) | `python3 -m unittest tests/test_ai_guardrails.py -v` |
+| **4. Secret & Hygiene Scan** | `run_quality_gates.py` (`hygiene`) | Scans 35+ code/config files for private keys, Slack webhooks, Apps Script tokens, OAuth secrets, and restricted flags | `python3 scripts/run_quality_gates.py --fast` |
 | **5. Browser E2E + CI** | `tests/e2e/dashboard.spec.js` (6 Chromium flows) + `.github/workflows/ci.yml` | Launches an **isolated ephemeral temp server** (`ephemeral_server.py`) and drives real Chromium through: first-run setup modal, resume upload -> Markdown preview & profile auto-fill, creating/opening/deleting an app card, switching state work-search presets, live in-app gate runner, and HTTP CSRF/404 security checks | `npm install && npm run test:e2e` |
 
 ### Running Gates Locally, Pre-Commit Hooks & In-App Runner
 
-1. **Fast Pre-Commit / Pre-Merge Gate (<2 seconds, zero dependencies):**
+1. **Fast Pre-Commit / Pre-Merge Gate (<3 seconds, zero dependencies):**
    ```bash
    python3 scripts/run_quality_gates.py --fast
    ```
