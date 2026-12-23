@@ -1,7 +1,7 @@
 # Job Search Command Center
 
 ![Python 3.10+ (Zero Dependencies)](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776AB?logo=python&logoColor=white)
-![Automated Checks](https://img.shields.io/badge/Checks-93%2B%20(54%20Unit%20%C2%B7%2033%20AI%20Evals%20%C2%B7%206%20E2E)-2EA043)
+![Automated Checks](https://img.shields.io/badge/Checks-99%2B%20(57%20Unit%20%C2%B7%2035%20AI%20Evals%20%C2%B7%207%20E2E)-2EA043)
 ![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-0969DA)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue)
 
@@ -11,7 +11,7 @@ A **local-first, zero-dependency job search workbench, resume tailoring engine, 
 > Built to demonstrate production-grade software quality when integrating AI into real workflows:
 > - **Deterministic-First, AI-Optional Core:** Every feature runs 100% deterministically in pure Python stdlib. Optional local AI CLIs (`agy`, `claude`, `gemini`) are strictly additive, sandboxed in an empty temp directory, protected by **quota-aware cooldown backoff**, and fall back automatically on any error.
 > - **Anti-Hallucination & Prompt-Injection Guardrails:** AI-tailored resumes are programmatically validated against canonical `master/master-resume.md` (`_validate_tailored_resume` rejects fabricated employers or dropped sections). Untrusted job descriptions and emails are XML-fenced and scrubbed for PII/secrets; the app **never** auto-submits applications or sends outbound emails autonomously.
-> - **5-Layer Test Pyramid & Release Gates (93+ automated checks):** **54** security & core unit tests (`tests/test_core.py`) · **33** offline AI guardrail evals (`tests/test_ai_guardrails.py`) · **6** isolated Playwright Chromium E2E flows (`tests/e2e/dashboard.spec.js`) · static syntax & secret-hygiene scans — enforced via `.githooks/pre-commit`, GitHub Actions CI, and a live in-app **Run Quality Gates Now** button.
+> - **5-Layer Test Pyramid & Negative Testing (99+ automated checks):** **57** security, negative-path & core unit tests (`tests/test_core.py`) · **35** offline AI guardrail & pipeline-poisoning evals (`tests/test_ai_guardrails.py`) · **7** isolated Playwright Chromium E2E flows including negative API/upload/traversal specs (`tests/e2e/dashboard.spec.js`) · static syntax & secret-hygiene scans — enforced via `.githooks/pre-commit`, GitHub Actions CI, and a live in-app **Run Quality Gates Now** button.
 
 ![Guided Setup Wizard & Resume Importer](docs/screenshots/setup-wizard.png)
 
@@ -197,11 +197,11 @@ job-search-starter/
 │   └── tracks/                               # Specialized Markdown resume tracks per target role
 ├── applications/                             # Per-job workspaces (tailored docs, timelines, exports)
 ├── tests/
-│   ├── test_core.py                          # 54 stdlib unit tests (security boundaries, importer, ATS, interviews)
-│   ├── test_ai_guardrails.py                 # 33 offline AI evals (anti-hallucination, injection, quota backoff, ATS APIs)
+│   ├── test_core.py                          # 57 stdlib unit & negative tests (security boundaries, corrupt uploads, hostile URLs, ATS)
+│   ├── test_ai_guardrails.py                 # 35 offline AI evals (anti-hallucination, injection, false-positive guards, quota backoff)
 │   └── e2e/
 │       ├── ephemeral_server.py               # Isolated temp-dir test server launcher for E2E
-│       └── dashboard.spec.js                 # 6 Playwright headless Chromium end-to-end specs
+│       └── dashboard.spec.js                 # 7 Playwright headless Chromium E2E & negative-security specs
 ├── .githooks/
 │   └── pre-commit                            # Fast pre-commit quality gate (<3s)
 ├── .github/workflows/
@@ -229,10 +229,10 @@ This project treats a personal job-search tool with production quality disciplin
 | Layer | Suite / Script | What It Verifies | Command |
 | :--- | :--- | :--- | :--- |
 | **1. Static & Syntax** | `run_quality_gates.py` (`syntax`) | Python `py_compile` (25 files), inline Dashboard JS & `browser_scout.js` (`node --check`), shell `zsh -n`/`bash -n` | `python3 scripts/run_quality_gates.py --fast` |
-| **2. Security & Core Unit** | `tests/test_core.py` (54 tests) | SSRF IP/hostname blocks, `/files/` allowlist traversal, CSRF origin checks, DOCX parser, ATS fit scoring, email classification, interview parsing, state agency presets | `python3 -m unittest tests/test_core.py -v` |
-| **3. AI Guardrail Evals** | `tests/test_ai_guardrails.py` (33 offline evals) | Rejecting fabricated employers & falling back deterministically, XML prompt-injection fencing, PII/secret redaction, strict email enum output, quota-aware AI backoff, ATS API fetchers, and global AI CLI opt-out (`subprocess.run` called 0 times) | `python3 -m unittest tests/test_ai_guardrails.py -v` |
+| **2. Security, Negative & Core Unit** | `tests/test_core.py` (57 tests) | SSRF IP/hostname blocks, `/files/` traversal allowlist, CSRF origin checks, **negative tests** (malformed/oversized `413` payloads, corrupt binary `.docx`/`.pdf` uploads, broken quota state, hostile URL schemes & upstream 500/timeouts), ATS fit scoring, email & interview parsing | `python3 -m unittest tests/test_core.py -v` |
+| **3. AI Guardrail & Adversarial Evals** | `tests/test_ai_guardrails.py` (35 offline evals) | Rejecting fabricated employers & falling back deterministically, XML prompt-injection fencing, PII/secret redaction, **negative pipeline-poisoning guards** (conditional rejection disclaimers, past-employer & newsletter isolation, backward status blocks), quota-aware AI backoff, and global AI CLI opt-out | `python3 -m unittest tests/test_ai_guardrails.py -v` |
 | **4. Secret & Hygiene Scan** | `run_quality_gates.py` (`hygiene`) | Scans 35+ code/config files for private keys, Slack webhooks, Apps Script tokens, OAuth secrets, and restricted flags | `python3 scripts/run_quality_gates.py --fast` |
-| **5. Browser E2E + CI** | `tests/e2e/dashboard.spec.js` (6 Chromium flows) + `.github/workflows/ci.yml` | Launches an **isolated ephemeral temp server** (`ephemeral_server.py`) and drives real Chromium through: first-run setup modal, resume upload -> Markdown preview & profile auto-fill, creating/opening/deleting an app card, switching state work-search presets, live in-app gate runner, and HTTP CSRF/404 security checks | `npm install && npm run test:e2e` |
+| **5. Browser E2E + Negative Security CI** | `tests/e2e/dashboard.spec.js` (7 Chromium flows) + `.github/workflows/ci.yml` | Launches an **isolated ephemeral temp server** (`ephemeral_server.py`) and drives real Chromium through: first-run setup modal, resume upload -> Markdown preview & profile auto-fill, app CRUD lifecycle, state work-search presets, live in-app gate runner, HTTP CSRF/security headers, and **negative E2E** (empty/malformed JSON `400`, disallowed `.exe` upload `400`, traversal & unknown route `404`) | `npm install && npm run test:e2e` |
 
 ### Running Gates Locally, Pre-Commit Hooks & In-App Runner
 

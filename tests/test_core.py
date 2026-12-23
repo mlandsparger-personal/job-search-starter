@@ -3651,5 +3651,89 @@ class TestJobManagerAndWorkSearch(unittest.TestCase):
             self.assertEqual(len(posted_payloads), 2)
 
 
+class NegativeTestingSuite(unittest.TestCase):
+    """Explicit negative & adversarial tests verifying graceful failure on bad inputs, corrupt files, and upstream errors."""
+
+    def test_negative_malformed_and_oversized_api_payloads_and_slug_traversal(self) -> None:
+        import io
+        import server as dash_server
+
+        # 1. Oversized Content-Length raises PayloadTooLargeError (HTTP 413)
+        handler = object.__new__(dash_server.DashboardHandler)
+        handler.headers = {"Content-Length": str(dash_server.MAX_JSON_BODY_BYTES + 1)}
+        handler.rfile = io.BytesIO(b"")
+        with self.assertRaises(dash_server.PayloadTooLargeError):
+            handler._read_json_body()
+
+        # 2. Non-numeric Content-Length raises ValueError (HTTP 400)
+        handler.headers = {"Content-Length": "not-a-number"}
+        with self.assertRaises(ValueError):
+            handler._read_json_body()
+
+        # 3. Malformed JSON raises JSONDecodeError (HTTP 400)
+        bad_json = b'{"company": "Acme", "role": '
+        handler.headers = {"Content-Length": str(len(bad_json))}
+        handler.rfile = io.BytesIO(bad_json)
+        with self.assertRaises(json.JSONDecodeError):
+            handler._read_json_body()
+
+        # 4. Path-traversal & non-export files are rejected by _resolve_safe_export_file
+        for bad_rel in (
+            "../../etc/passwd",
+            "..%2fmaster/profile.json",
+            "tracker/applications.json",
+            "tracker/auth_secret.key",
+            "dashboard/server.py",
+            "applications/../../master/master-resume.md",
+        ):
+            self.assertIsNone(dash_server.resolve_safe_export_file(ROOT_DIR, bad_rel), f"Should block {bad_rel}")
+
+    def test_negative_corrupt_binary_uploads_and_broken_state_files(self) -> None:
+        import resume_importer as _ri
+        import resume_tailor as _rt
+
+        # 1. Corrupt .docx (not a valid ZIP/OOXML container) fails cleanly
+        res_docx = _ri.import_resume_file("corrupt.docx", b"NOT_A_ZIP_HEADER_BYTES_12345", use_ai_polish=False)
+        self.assertFalse(res_docx.get("ok"))
+        self.assertTrue(res_docx.get("error"))
+
+        # 2. Corrupt/empty fake .pdf fails cleanly without crashing
+        res_pdf = _ri.import_resume_file("corrupt.pdf", b"\x00\xff\xfe\xfd_garbage_bytes", use_ai_polish=False)
+        self.assertFalse(res_pdf.get("ok"))
+        self.assertTrue(res_pdf.get("error"))
+
+        # 3. Truncated/corrupt AI quota cooldown file fails safe (0s blocked) instead of wedging AI calls
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_quota = Path(tmpdir) / "corrupt-quota.json"
+            bad_quota.write_text("{truncated json", encoding="utf-8")
+            with mock.patch.object(_rt, "_AI_QUOTA_FILE", bad_quota):
+                self.assertEqual(_rt.ai_quota_blocked_seconds(), 0)
+
+    def test_negative_hostile_url_schemes_and_broken_upstream_ats(self) -> None:
+        import resume_tailor as _rt
+
+        # 1. Hostile / non-HTTP URL schemes are rejected immediately without network I/O
+        for bad_url in ("", "file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/job", "not-a-url"):
+            res = _rt.fetch_job_posting_from_url(bad_url)
+            self.assertFalse(res["ok"], f"Should reject {bad_url!r}")
+            self.assertTrue(res["error"])
+
+        # 2. Upstream HTML 500 error page on BambooHR / Ashby / Workday APIs degrades cleanly to ok=False
+        with mock.patch.object(_rt, "_http_get_text", return_value="<html><body>502 Bad Gateway</body></html>"):
+            for ats_url in (
+                "https://safetychain.bamboohr.com/careers/196",
+                "https://jobs.ashbyhq.com/example/12345",
+                "https://acme.wd1.myworkdayjobs.com/en-US/ext/job/Role_123",
+            ):
+                res = _rt.fetch_job_posting_from_url(ats_url)
+                self.assertFalse(res["ok"])
+
+        # 3. Network TimeoutError returns ok=False without raising uncaught exceptions
+        with mock.patch.object(_rt, "_http_get_text", side_effect=TimeoutError("timed out")):
+            res = _rt.fetch_job_posting_from_url("https://safetychain.bamboohr.com/careers/196")
+            self.assertFalse(res["ok"])
+            self.assertIn("timed out", res["error"].lower())
+
+
 if __name__ == "__main__":
     unittest.main()

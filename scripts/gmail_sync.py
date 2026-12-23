@@ -146,6 +146,8 @@ _CONDITIONAL_DISCLAIMER_PHRASES = (
     "if your background",
     "if your skills",
     "if we decide to move forward",
+    "if we decide not to",
+    "if not,",
     "if you are selected",
     "only those selected",
     "only candidates selected",

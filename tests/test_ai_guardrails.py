@@ -1203,6 +1203,37 @@ class CompanyIdentityTests(unittest.TestCase):
             self.assertEqual(res["domain"], "packsize.com")
             self.assertEqual(company_identity.resolve_company_domain("Nope Corp", use_web_search=False)["domain"], "")
 
+    def test_negative_false_positive_rejection_and_pipeline_poisoning_guard(self) -> None:
+        # 1. Application confirmation with conditional rejection disclaimer must NOT be classified as rejection
+        confirm_body = (
+            "Hi Alex, thank you for applying to Acme Corp! We have received your application and our team will "
+            "review it soon. If your background aligns, we will reach out. If not, we will not be moving forward "
+            "at this time and will keep your resume on file for future opportunities."
+        )
+        cat = gmail_sync.classify_email("Thank you for applying to Acme Corp", "no-reply@acme.com", confirm_body)
+        self.assertEqual(cat, "confirmation")
+
+        # 2. Past-employer recruiter outreach and retail newsletters must NOT attach to an active application
+        active_apps = [{"slug": "acme-qa-lead", "company": "Acme", "role": "QA Lead", "status": "Interviewing"}]
+        past_emp_msg = {
+            "subject": "Exciting Senior QA Role at BetaCo",
+            "from": "recruiter@betaco.com",
+            "body": "Hi Alex, I noticed your prior experience at Acme and would love to discuss a role at BetaCo.",
+        }
+        self.assertIsNone(gmail_sync.match_email_to_existing_app(past_emp_msg, active_apps))
+
+        newsletter_msg = {
+            "subject": "Acme Best Sellers - 30% Off Today!",
+            "from": "deals@shop.acme.com",
+            "body": "Shop now! Add to cart with promo code SAVE30 for free shipping on /collections/best-sellers.",
+        }
+        self.assertIsNone(gmail_sync.match_email_to_existing_app(newsletter_msg, active_apps))
+
+        # 3. Backward status downgrades must be blocked so stale emails never overwrite active stages
+        self.assertFalse(gmail_sync.should_advance_status("Interviewing", "Applied"))
+        self.assertFalse(gmail_sync.should_advance_status("Offer", "Tailoring"))
+        self.assertFalse(gmail_sync.should_advance_status("Rejected", "Applied"))
+
 
 if __name__ == "__main__":
     unittest.main()

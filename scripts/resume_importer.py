@@ -83,8 +83,8 @@ def _clean_extracted_text(raw: str) -> str:
 
 def extract_text_from_docx_bytes(raw: bytes) -> Tuple[str, str]:
     """Parse word/document.xml cleanly (preserving headings, lists, and links), with textutil fallback."""
-    if not raw:
-        return "", "empty"
+    if not raw or not zipfile.is_zipfile(io.BytesIO(raw)):
+        return "", "invalid_docx"
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             if "word/document.xml" not in zf.namelist():

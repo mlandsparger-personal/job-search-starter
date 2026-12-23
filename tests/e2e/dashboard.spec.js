@@ -198,4 +198,42 @@ test.describe.serial('Job Search Command Center E2E Quality Gates', () => {
     });
     expect(csrfPost.status()).toBe(403);
   });
+
+  test('7. Negative E2E: rejects invalid payloads, disallowed uploads, traversal paths, and unknown routes', async ({ request }) => {
+    // 1. Missing required fields on /api/app/create -> 400 with ok=false
+    const emptyCreate = await request.post('/api/app/create', {
+      data: { company: '', role: '' },
+    });
+    expect(emptyCreate.status()).toBe(400);
+    const emptyJson = await emptyCreate.json();
+    expect(emptyJson.ok).toBe(false);
+
+    // 2. Malformed raw JSON body -> 400
+    const badJsonResp = await request.post('/api/app/create', {
+      headers: { 'Content-Type': 'application/json' },
+      data: '{"company": "Broken"',
+    });
+    expect(badJsonResp.status()).toBe(400);
+
+    // 3. Disallowed executable upload on /api/setup/parse-resume -> 400 with ok=false
+    const badUpload = await request.post('/api/setup/parse-resume', {
+      data: {
+        filename: 'malware.exe',
+        content_base64: Buffer.from('MZ_FAKE_BINARY').toString('base64'),
+        use_ai: false,
+      },
+    });
+    expect(badUpload.status()).toBe(400);
+    const badUploadJson = await badUpload.json();
+    expect(badUploadJson.ok).toBe(false);
+
+    // 4. Tracker traversal and unknown API routes -> 404
+    const trackerLeak = await request.get('/files/../../tracker/applications.json');
+    expect(trackerLeak.status()).toBe(404);
+
+    const unknownRoute = await request.post('/api/nonexistent/route', {
+      data: { ping: true },
+    });
+    expect(unknownRoute.status()).toBe(404);
+  });
 });
