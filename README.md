@@ -12,6 +12,7 @@ A **local-first, zero-dependency job search workbench, resume tailoring engine, 
 > - **Deterministic-First, AI-Optional Core:** Every feature runs 100% deterministically in pure Python stdlib. Optional local AI CLIs (`agy`, `claude`, `gemini`) are strictly additive, sandboxed in an empty temp directory, protected by **quota-aware cooldown backoff**, and fall back automatically on any error.
 > - **Anti-Hallucination & Prompt-Injection Guardrails:** AI-tailored resumes are programmatically validated against canonical `master/master-resume.md` (`_validate_tailored_resume` rejects fabricated employers or dropped sections). Untrusted job descriptions and emails are XML-fenced and scrubbed for PII/secrets; the app **never** auto-submits applications or sends outbound emails autonomously.
 > - **5-Layer Test Pyramid & Negative Testing (99+ automated checks):** **57** security, negative-path & core unit tests (`tests/test_core.py`) · **35** offline AI guardrail & pipeline-poisoning evals (`tests/test_ai_guardrails.py`) · **7** isolated Playwright Chromium E2E flows including negative API/upload/traversal specs (`tests/e2e/dashboard.spec.js`) · static syntax & secret-hygiene scans — enforced via `.githooks/pre-commit`, GitHub Actions CI, and a live in-app **Run Quality Gates Now** button.
+> - **Leadership & Governance Docs:** Read [`CLAUDE.md`](CLAUDE.md) (AI agent context & guardrails), [`docs/AI_ENGINEERING_PLAYBOOK.md`](docs/AI_ENGINEERING_PLAYBOOK.md), and [`docs/TEST_STRATEGY.md`](docs/TEST_STRATEGY.md).
 
 ![Guided Setup Wizard & Resume Importer](docs/screenshots/setup-wizard.png)
 
@@ -162,6 +163,11 @@ Everything works completely locally with zero integrations. Enable any of the fo
 
 ```text
 job-search-starter/
+├── CLAUDE.md                                 # AI coding agent context layer, security invariants & quality gates
+├── docs/
+│   ├── AI_ENGINEERING_PLAYBOOK.md            # AI governance, anti-hallucination, fencing & quota backoff playbook
+│   ├── TEST_STRATEGY.md                      # Risk-based 5-layer test strategy, negative testing & release exit criteria
+│   └── screenshots/                          # UI & quality-gate showcase screenshots
 ├── dashboard/
 │   ├── server.py                             # Stdlib ThreadingHTTPServer, API routes & background pollers
 │   └── index.html                            # Command Center SPA (Dark/Light themes, 5-Step Setup Wizard)
@@ -210,6 +216,50 @@ job-search-starter/
 ├── playwright.config.js
 └── tracker/                                  # Local applications.json & tracker.csv state
 ```
+
+---
+
+## Architecture, Trust Boundaries & Real Defects Caught
+
+```mermaid
+flowchart LR
+    subgraph External["Untrusted External Inputs"]
+        ATS["ATS URLs & Boards\n(Ashby, Greenhouse, Lever,\nWorkday, BambooHR, Paycor)"]
+        MAIL["Gmail / Web Search\n(Recruiter & Status Mail)"]
+        UP["User File Uploads\n(PDF, DOCX, MD, TXT)"]
+    end
+
+    subgraph Guardrails["Security & AI Guardrail Boundary"]
+        SSRF["SSRF & Scheme Validator\n(Blocks loopback, 169.254.169.254,\nfile://, javascript://)"]
+        FENCE["XML Prompt-Injection Fence\n+ PII / Secret Scrubber\n+ ZIP/DOCX Magic-Byte Check"]
+    end
+
+    subgraph Engine["Local-First Engine (127.0.0.1 · Zero Deps)"]
+        DET["Deterministic Python Core\n(ATS Scoring, OOXML DOCX/PDF,\nEmail Classifier, Interview Hub)"]
+        AI["Optional Sandboxed Local AI CLI\n(agy / claude / gemini)\n+ Quota-Aware Cooldown Backoff"]
+        VAL["Canonical Employer Validator\n(vs. master/master-resume.md)"]
+    end
+
+    subgraph Gates["5-Layer Quality Gates (99+ Checks)"]
+        CI["Pre-Commit Hook + GitHub Actions CI\n(57 Unit/Negative · 35 AI Evals · 7 Playwright E2E)"]
+    end
+
+    ATS --> SSRF --> FENCE
+    MAIL --> FENCE
+    UP --> FENCE
+    FENCE --> DET
+    FENCE --> AI --> VAL
+    VAL -- "Valid Draft" --> DET
+    VAL -- "Hallucination / Quota Error" --> DET
+    DET --> CI
+```
+
+### Real Defects Caught & Prevented by Automated Gates
+
+- **AI employer hallucination fallback:** Offline guardrail evals verify `_validate_tailored_resume()` rejects any AI draft that invents an employer or drops a required section and falls back cleanly to deterministic tailoring.
+- **Corrupt `.docx` silent import (caught by Negative Test #2):** Feeding a corrupt non-ZIP `.docx` previously fell through macOS `textutil` and returned `ok: True` with garbage text; caught immediately and fixed with a `zipfile.is_zipfile()` gate in `scripts/resume_importer.py`.
+- **Conditional `"If not, ..."` false-positive rejections (caught by Negative Test #4):** Confirmation emails containing *"If not, we will not be moving forward..."* were flagged as rejections deterministically; fixed in `_strip_conditional_disclaimers()` (`scripts/gmail_sync.py`).
+- **AI CLI quota exhaustion storms:** When a local AI CLI hits individual quota limits (`Resets in ...`), `note_ai_cli_error()` records a shared cooldown so all callers degrade cleanly to deterministic mode instead of looping or flooding bug logs.
 
 ---
 
