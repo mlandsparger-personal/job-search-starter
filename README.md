@@ -9,6 +9,9 @@
 A **local-first, zero-dependency job search workbench, resume tailoring engine, Passion Job Scout, Multi-Round Interview Hub, and configurable State Unemployment Work Search tracker** — built with Python 3 standard library and vanilla HTML/CSS/JS to demonstrate **production QA discipline, negative testing, and guardrailed AI-assisted engineering**.
 
 > ### 2-Minute Reviewer Tour (For Hiring Managers & Engineers)
+
+[demo-walkthrough.webm](https://github.com/user-attachments/assets/c68025df-2230-46de-8899-de9f8856d4e1)
+
 > Skimming without cloning? Start with these 5 artifacts:
 > 1. **[`docs/TEST_STRATEGY.md`](docs/TEST_STRATEGY.md)** — Risk-based 5-layer test pyramid, negative/adversarial testing philosophy, zero-flake CI isolation, and release exit criteria.
 > 2. **[`docs/AI_ENGINEERING_PLAYBOOK.md`](docs/AI_ENGINEERING_PLAYBOOK.md)** — Deterministic-first architecture, canonical anti-hallucination validation, XML prompt-injection fencing, and quota-aware AI backoff.
