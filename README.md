@@ -1,5 +1,10 @@
 # Job Search Command Center
 
+![Python 3.10+ (Zero Dependencies)](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776AB?logo=python&logoColor=white)
+![Automated Checks](https://img.shields.io/badge/Checks-93%2B%20(54%20Unit%20%C2%B7%2033%20AI%20Evals%20%C2%B7%206%20E2E)-2EA043)
+![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-0969DA)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue)
+
 A **local-first, zero-dependency job search workbench, resume tailoring engine, Passion Job Scout, Multi-Round Interview Hub, and configurable State Unemployment Work Search tracker** — built cleanly with Python 3 standard library and vanilla HTML/CSS/JS so it runs out of the box with no `pip install` or virtual environment required.
 
 > ### How It's Guardrailed & Tested (AI-Assisted Engineering Standard)
