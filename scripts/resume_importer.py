@@ -520,7 +520,8 @@ def structure_resume_markdown(raw_text: str, already_markdown: bool = False) -> 
                 if out and out[-1] != "":
                     out.append("")
                 heading = re.sub(r"\s*[—–]\s*", " | ", ln, count=1) if "|" not in ln else ln
-                out.append(f"### {re.sub(r'^#+\s*', '', heading)}")
+                clean_heading = re.sub(r"^#+\s*", "", heading)
+                out.append(f"### {clean_heading}")
                 i += 1
                 continue
 

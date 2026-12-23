@@ -1326,7 +1326,8 @@ def _distill_dismiss_rule(
             summary_override = f"Down-rank {dom_clean} domain roles"
 
     penalty = int(_SCOPE_PENALTIES.get(inferred_scope, 25))
-    rule_id = f"rule-{_stable_id_hash(f'{inferred_scope}:{comp_slug}:{','.join(role_keywords)}:{dom_clean}')}"
+    rk_joined = ",".join(role_keywords)
+    rule_id = f"rule-{_stable_id_hash(f'{inferred_scope}:{comp_slug}:{rk_joined}:{dom_clean}')}"
     return {
         "id": rule_id,
         "scope": inferred_scope,

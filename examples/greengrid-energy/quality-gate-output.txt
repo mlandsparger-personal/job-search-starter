@@ -1,0 +1,7 @@
+=== Release Quality Gates (fast) ===
+[PASS ] Static & Syntax Checks: Compiled 25 Python files; Verified inline Dashboard JS (node --check); Verified scripts/browser_scout.js (node --check); Verified scripts/service.sh (zsh -n)
+[PASS ] Security Boundaries & Unit Tests: 57 / 57 tests passed (1300 ms)
+[PASS ] AI Guardrail & Anti-Hallucination Evals: 35 / 35 tests passed (479 ms)
+[PASS ] Secret & Hygiene Static Scan: Scanned 35 code/config files — 0 secrets or restricted flags found
+[PASS ] Playwright Browser E2E: 7 / 7 Chromium flows passed (including negative API/upload/traversal specs)
+--- Overall: PASSED ---
