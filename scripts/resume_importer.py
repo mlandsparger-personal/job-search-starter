@@ -552,7 +552,8 @@ def structure_resume_markdown(raw_text: str, already_markdown: bool = False) -> 
         # Regular text line (or headline right under Name)
         if found_name and len(out) == 1 and len(ln) <= 100 and "|" not in ln and "@" not in ln:
             out.append("")
-            out.append(f"**{re.sub(r'^\*+|\*+$', '', ln)}**")
+            clean_headline = re.sub(r"^\*+|\*+$", "", ln)
+            out.append(f"**{clean_headline}**")
         else:
             out.append(ln)
         i += 1
