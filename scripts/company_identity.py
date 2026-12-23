@@ -43,6 +43,22 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+_ACRONYM_STOPWORDS = {"of", "the", "for", "and", "in", "at", "to", "a", "an", "on"}
+
+
+def _company_acronym(company: str) -> str:
+    """Return lowercase initials for 3-6 word org names (e.g. 'Western Electricity Coordinating Council' -> 'wecc')."""
+    words = [
+        w for w in re.findall(r"[A-Za-z0-9]+", clean_company_name(company))
+        if w.lower() not in _ACRONYM_STOPWORDS
+    ]
+    if 3 <= len(words) <= 6:
+        acr = "".join(w[0].lower() for w in words)
+        if acr.isalpha():
+            return acr
+    return ""
+
+
 def registrable_domain(host: str) -> str:
     """`careers.acme.com` -> `acme.com` (handles simple `.co.uk` style suffixes)."""
     parts = [p for p in (host or "").lower().strip(".").removeprefix("www.").split(".") if p]
@@ -84,7 +100,8 @@ def candidate_domains(
         m = re.match(r"^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$", host)
         m_bamboo = re.match(r"^([a-z0-9-]+)\.bamboohr\.(?:com|co\.uk)$", host)
         if m:
-            add(f"{m.group(1)}.com")
+            for tld in ("com", "org", "edu"):
+                add(f"{m.group(1)}.{tld}")
         elif m_bamboo:
             add(f"{m_bamboo.group(1)}.com")
         elif host in (
@@ -106,26 +123,42 @@ def candidate_domains(
             add(host)
 
     # URLs / emails in the JD whose domain looks like the company (e.g. "www.leap.com").
-    if jd_text and slug:
+    acr = _company_acronym(company)
+    if jd_text and (slug or acr):
         for m in re.finditer(r"(?:https?://|www\.|@)([a-z0-9][a-z0-9.-]*\.[a-z]{2,})", jd_text.lower()):
             dom = registrable_domain(m.group(1))
-            if slug[:4] in _slug(dom.split(".")[0]) or _slug(dom.split(".")[0]) in slug:
+            dom_lbl = _slug(dom.split(".")[0])
+            if (
+                (slug and (slug[:4] in dom_lbl or dom_lbl in slug))
+                or (acr and (dom_lbl == acr or dom_lbl.startswith(acr)))
+            ):
                 add(dom)
 
+    # Multi-word org acronyms (e.g. WECC -> wecc.org, WGU -> wgu.edu) before long concatenated slugs.
+    if acr:
+        for tld in ("org", "com", "edu", "gov", "io"):
+            add(f"{acr}.{tld}")
+
     if len(slug) >= 3:
-        for tld in ("com", "io", "co", "ai", "org", "edu"):
+        for tld in ("com", "org", "edu", "io", "co", "ai"):
             add(f"{slug}.{tld}")
     return out
 
 
 def verify_domain(domain: str, company: str) -> bool:
-    """True when the domain's homepage loads and mentions the company name."""
+    """True when the domain's homepage loads and mentions the company name or its acronym."""
     name = clean_company_name(company).lower()
     tokens = [t for t in re.split(r"[^a-z0-9]+", name) if len(t) >= 4] or [_slug(name)]
+    acr = _company_acronym(company)
     for url in (f"https://www.{domain}", f"https://{domain}"):
         title, desc, excerpt = cr._extract_meta_from_site(url)
-        hay = _slug(f"{title} {desc} {excerpt}")
-        if (title or desc or excerpt) and any(_slug(t) in hay for t in tokens if t):
+        raw_text = f"{title} {desc} {excerpt}"
+        if not raw_text.strip():
+            continue
+        hay = _slug(raw_text)
+        if any(_slug(t) in hay for t in tokens if t):
+            return True
+        if acr and re.search(rf"\b{re.escape(acr)}\b", raw_text, re.I):
             return True
     return False
 
@@ -138,7 +171,7 @@ def resolve_company_domain(
     use_web_search: bool = True,
 ) -> Dict[str, str]:
     """Return `{"domain", "website"}` (empty strings when nothing verifiable was found)."""
-    for dom in candidate_domains(company, job_url, jd_text, known_website)[:8]:
+    for dom in candidate_domains(company, job_url, jd_text, known_website)[:12]:
         if verify_domain(dom, company):
             return {"domain": dom, "website": f"https://www.{dom}"}
     if use_web_search:
@@ -147,7 +180,12 @@ def resolve_company_domain(
             site = str(info.get("website") or "")
             dom = registrable_domain(_host_of(site))
             label = _slug(dom.split(".")[0])
-            related = bool(label) and (label[:4] in _slug(company) or _slug(clean_company_name(company))[:4] in label)
+            acr = _company_acronym(company)
+            related = bool(label) and (
+                label[:4] in _slug(company)
+                or _slug(clean_company_name(company))[:4] in label
+                or (bool(acr) and (label == acr or label.startswith(acr)))
+            )
             if (
                 dom
                 and related

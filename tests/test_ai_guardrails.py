@@ -1182,6 +1182,15 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual(res["salary_range"], "175k+ Negotiable")
         self.assertIn("Anywhere, USA", res["location"])
 
+    def test_acronym_org_candidates_include_wecc_and_wgu(self) -> None:
+        c_wecc = company_identity.candidate_domains("Western Electricity Coordinating Council")
+        self.assertEqual(c_wecc[0], "wecc.org")
+        c_wgu = company_identity.candidate_domains(
+            "Western Governors University",
+            job_url="https://wgu.wd5.myworkdayjobs.com/External/job/x",
+        )
+        self.assertIn("wgu.edu", c_wgu[:4])
+
     def test_clean_name_and_registrable_domain(self) -> None:
         self.assertEqual(company_identity.clean_company_name("PACKSIZE LLC"), "PACKSIZE")
         self.assertEqual(company_identity.clean_company_name("Cordial Experience Inc"), "Cordial Experience")
