@@ -1213,6 +1213,17 @@ class CompanyIdentityTests(unittest.TestCase):
         cat = gmail_sync.classify_email("Thank you for applying to Acme Corp", "no-reply@acme.com", confirm_body)
         self.assertEqual(cat, "confirmation")
 
+        # 1b. Confirmation receipt with conditional "If you're selected... schedule an interview" must NOT become interview
+        mfiles_body = (
+            "Hello Matt, Thank you for your interest in the AI Solutions Engineer position at M-Files! "
+            "Please accept this email as confirmation that we've successfully received your application. "
+            "If you're selected to move forward in the process, we'll reach out directly to schedule an interview."
+        )
+        self.assertEqual(
+            gmail_sync.classify_email("AI Solutions Engineer - US - M-Files", "M-Files <noreply@candidates.workablemail.com>", mfiles_body),
+            "confirmation",
+        )
+
         # 2. Past-employer recruiter outreach and retail newsletters must NOT attach to an active application
         active_apps = [{"slug": "acme-qa-lead", "company": "Acme", "role": "QA Lead", "status": "Interviewing"}]
         past_emp_msg = {

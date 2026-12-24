@@ -147,8 +147,12 @@ _CONDITIONAL_DISCLAIMER_PHRASES = (
     "if your skills",
     "if we decide to move forward",
     "if we decide not to",
+    "if we'd like to move forward",
     "if not,",
     "if you are selected",
+    "if you're selected",
+    "if selected to move forward",
+    "if your qualifications",
     "only those selected",
     "only candidates selected",
 )
@@ -375,7 +379,7 @@ def classify_email(subject: str, sender: str, body: str) -> str:
     )
     if not is_receipt_subject and (
         any(
-            phrase in combined
+            phrase in clean_combined
             for phrase in (
                 "invite you to interview",
                 "schedule an interview",
