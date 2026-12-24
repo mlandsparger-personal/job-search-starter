@@ -938,7 +938,13 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         "el=newsletter", "utm_medium=newsletter", "/collections/best-sellers",
         "/collections/", "/products/", "best sellers", "shop now", "add to cart",
         "free shipping", "promo code", "coupon code", "limited time offer",
+        "% off", "gift card", "gift cards", "winnings boost", "parlay",
+        "draftkings", "fanduel", "sportsbook", "black friday", "cyber monday",
     )
+    _PROMO_SENDER_LOCALS = {
+        "orders", "order", "store", "shop", "deals", "offers", "promo",
+        "promotions", "newsletter", "marketing", "rewards", "loyalty", "sales",
+    }
     _STRICT_HIRING_CONTEXT = (
         "application", "applying to", "applied to", "interview", "recruiter",
         "candidate", "talent acquisition", "hiring team", "hiring manager",
@@ -947,7 +953,7 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
     combined_text = f"{subject}\n{body_clean}"
     has_hiring_context = any(sig in combined_text for sig in _STRICT_HIRING_CONTEXT)
     if not is_generic_ats_relay and not has_hiring_context:
-        if any(mk in combined_text for mk in _NEWSLETTER_MARKERS):
+        if sender_local in _PROMO_SENDER_LOCALS or any(mk in combined_text for mk in _NEWSLETTER_MARKERS):
             return None
 
     _COMMON_WORD_BRANDS = {
@@ -955,6 +961,9 @@ def match_email_to_existing_app(msg: dict, applications: List[dict]) -> Optional
         "compass", "front", "launch", "scale", "linear", "loom", "ripple",
         "draft", "spark", "pulse", "shift", "stride", "hatch", "branch",
         "canopy", "spring", "summit", "mosaic", "clarity",
+        "eve", "greenhouse", "leap", "turbo", "toast", "relay", "glean",
+        "sanity", "clutch", "meadow", "continued", "timely", "cordial",
+        "skylight", "grid", "bench", "pilot", "bridge", "zebra",
     }
     wd_sender_m = re.search(
         r"([a-z0-9._%+-]+)@(?:myworkday\.com|myworkdayjobs\.com|workday\.com)\b",

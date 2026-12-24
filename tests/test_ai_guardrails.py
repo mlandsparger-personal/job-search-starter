@@ -1242,6 +1242,32 @@ class CompanyIdentityTests(unittest.TestCase):
         }
         self.assertIsNone(gmail_sync.match_email_to_existing_app(newsletter_msg, active_apps))
 
+        # 2b. Common-word brand names ("Eve", "Greenhouse") must NOT match promo/holiday emails
+        common_apps = [
+            {"slug": "eve-integrations-engineer", "company": "Eve", "role": "Integrations Engineer", "status": "Applied"},
+            {"slug": "greenhouse-senior-implementation-consultant", "company": "Greenhouse", "role": "Senior Implementation Consultant", "status": "Applied"},
+        ]
+        self.assertIsNone(
+            gmail_sync.match_email_to_existing_app(
+                {
+                    "subject": "CHRISTMAS EVE TNF BOOST",
+                    "from": "DraftKings <draftkings@d.email.draftkings.com>",
+                    "body": "Claim a 25% Winnings Boost for NFL!",
+                },
+                common_apps,
+            )
+        )
+        self.assertIsNone(
+            gmail_sync.match_email_to_existing_app(
+                {
+                    "subject": "Merry Christmas from our greenhouse",
+                    "from": "Gabriella Plants <orders@gabriellaplants.com>",
+                    "body": "185 plant options just added, 25% off with HOLIDAY, and gift cards for last-minute presents.",
+                },
+                common_apps,
+            )
+        )
+
         # 3. Backward status downgrades must be blocked so stale emails never overwrite active stages
         self.assertFalse(gmail_sync.should_advance_status("Interviewing", "Applied"))
         self.assertFalse(gmail_sync.should_advance_status("Offer", "Tailoring"))
