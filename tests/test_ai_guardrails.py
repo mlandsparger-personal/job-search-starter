@@ -1213,11 +1213,13 @@ class CompanyIdentityTests(unittest.TestCase):
         cat = gmail_sync.classify_email("Thank you for applying to Acme Corp", "no-reply@acme.com", confirm_body)
         self.assertEqual(cat, "confirmation")
 
-        # 1b. Confirmation receipt with conditional "If you're selected... schedule an interview" must NOT become interview
+        # 1b. Hard-wrapped confirmation receipt with conditional "If\r\nyou're selected... schedule an interview" must NOT become interview
         mfiles_body = (
-            "Hello Matt, Thank you for your interest in the AI Solutions Engineer position at M-Files! "
-            "Please accept this email as confirmation that we've successfully received your application. "
-            "If you're selected to move forward in the process, we'll reach out directly to schedule an interview."
+            "Hello Matt,\r\n\r\n"
+            "Please accept this email as confirmation that we\u2019ve successfully received your\r\n"
+            "application. Our hiring team carefully reviews applications as they come in. If\r\n"
+            "you\u2019re selected to move forward in the process, we\u2019ll reach out directly to\r\n"
+            "schedule an interview."
         )
         self.assertEqual(
             gmail_sync.classify_email("AI Solutions Engineer - US - M-Files", "M-Files <noreply@candidates.workablemail.com>", mfiles_body),

@@ -159,17 +159,22 @@ _CONDITIONAL_DISCLAIMER_PHRASES = (
 
 
 def _strip_conditional_disclaimers(text: str) -> str:
-    """Drop hypothetical/conditional high-volume disclaimer sentences before rejection matching."""
+    """Drop hypothetical/conditional high-volume disclaimer sentences before rejection/interview matching."""
     if not text:
         return ""
-    norm = text.replace("\u2019", "'").replace("\u2018", "'")
-    chunks = re.split(r"(?<=[.!?])\s+|\r?\n+", norm)
+    norm = text.replace("\u2019", "'").replace("\u2018", "'").replace("\r\n", "\n").replace("\r", "\n")
+    # Unwrap hard-wrapped single newlines inside paragraphs so sentences spanning lines match cleanly
+    paragraphs = re.split(r"\n\s*\n+", norm)
     kept = []
-    for chunk in chunks:
-        low = chunk.lower()
-        if any(phrase in low for phrase in _CONDITIONAL_DISCLAIMER_PHRASES):
+    for para in paragraphs:
+        unwrapped = re.sub(r"\s*\n\s*", " ", para).strip()
+        if not unwrapped:
             continue
-        kept.append(chunk)
+        for chunk in re.split(r"(?<=[.!?])\s+", unwrapped):
+            low = chunk.lower()
+            if any(phrase in low for phrase in _CONDITIONAL_DISCLAIMER_PHRASES):
+                continue
+            kept.append(chunk)
     return "\n".join(kept)
 
 
@@ -177,10 +182,12 @@ def classify_email(subject: str, sender: str, body: str) -> str:
     """Classify a job-related email into a lifecycle category."""
     norm_subj = subject.replace("\u2019", "'").replace("\u2018", "'")
     norm_body = body.replace("\u2019", "'").replace("\u2018", "'")
-    combined = f"{norm_subj}\n{norm_body[:2400]}".lower()
+    norm_body_lf = norm_body.replace("\r\n", "\n").replace("\r", "\n")
+    norm_body_unwrapped = re.sub(r"(?<!\n)\n(?!\n)", " ", norm_body_lf)
+    combined = f"{norm_subj}\n{norm_body_unwrapped[:2400]}".lower()
     clean_combined = f"{norm_subj}\n{_strip_conditional_disclaimers(norm_body[:2400])}".lower()
     subj_low = norm_subj.lower()
-    body_low = norm_body[:2400].lower()
+    body_low = norm_body_unwrapped[:2400].lower()
     sender_low = sender.lower()
 
     # 0. Calendar reminders, Gmail emoji reactions, upcoming interview reminders, and login codes -> correspondence
@@ -313,6 +320,8 @@ def classify_email(subject: str, sender: str, body: str) -> str:
         "more closely match the position",
         "keep you in mind for future roles",
         "regret to share",
+    )
+    _SOFT_REJECTION_SIGNOFFS = (
         "best in finding the right opportunity",
         "best of luck in your job search",
         "best of luck with your job search",
@@ -322,11 +331,27 @@ def classify_email(subject: str, sender: str, body: str) -> str:
         "keep your resume on file",
         "keep your information on file",
     )
-    if any(phrase in clean_combined for phrase in _HARD_REJECTION_PHRASES) or (
-        "jobs-noreply@linkedin.com" in sender_low
-        and "your update from" in combined
-        and "viewed" not in combined
-        and "downloaded" not in combined
+    _EXPLICIT_RECEIPT_CUES = (
+        "confirmation that we've successfully received",
+        "successfully received your application",
+        "we've received your application",
+        "we have received your application",
+        "your application was submitted",
+        "your application has been submitted",
+        "has been successfully submitted",
+        "thank you for applying",
+        "thanks for applying",
+    )
+    has_explicit_receipt = any(cue in combined for cue in _EXPLICIT_RECEIPT_CUES)
+    if (
+        any(phrase in clean_combined for phrase in _HARD_REJECTION_PHRASES)
+        or (not has_explicit_receipt and any(phrase in clean_combined for phrase in _SOFT_REJECTION_SIGNOFFS))
+        or (
+            "jobs-noreply@linkedin.com" in sender_low
+            and "your update from" in combined
+            and "viewed" not in combined
+            and "downloaded" not in combined
+        )
     ):
         return "rejection"
 
