@@ -1268,6 +1268,20 @@ class CompanyIdentityTests(unittest.TestCase):
             )
         )
 
+    def test_extract_company_and_role_from_workday_body_fallback(self) -> None:
+        body = (
+            "Hi Alex,\r\n\r\n"
+            "Thank you for applying to the AI Solutions Partner opportunity with\r\n"
+            "Southern New Hampshire University!\r\n"
+        )
+        comp, role = gmail_sync.extract_company_and_role(
+            "Thank You for Applying!",
+            "Workdaydonotreply donotreply <snhu@myworkday.com>",
+            body,
+        )
+        self.assertEqual(comp, "Southern New Hampshire University")
+        self.assertEqual(role, "AI Solutions Partner")
+
         # 3. Backward status downgrades must be blocked so stale emails never overwrite active stages
         self.assertFalse(gmail_sync.should_advance_status("Interviewing", "Applied"))
         self.assertFalse(gmail_sync.should_advance_status("Offer", "Tailoring"))

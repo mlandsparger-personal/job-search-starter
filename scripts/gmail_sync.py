@@ -725,6 +725,37 @@ def extract_company_and_role(subject: str, sender: str, body: str) -> Tuple[Opti
                 role = _extract_role_from_body(body) or _extract_role_from_subject(clean_subj)
                 return _clean_entity(disp), role or "Application"
 
+    # Body fallback for generic subjects/senders (e.g. Workday "Thank You for Applying!" from <tenant>@myworkday.com)
+    body_unwrapped = re.sub(
+        r"(?<!\n)\n(?!\n)",
+        " ",
+        (body or "").replace("\r\n", "\n").replace("\r", "\n"),
+    )[:1500]
+    m_role_comp = re.search(
+        r"(?:applying|application)\s+(?:to|for)\s+(?:the\s+)?([A-Za-z0-9 /&(),.-]{3,80}?)\s+"
+        r"(?:position|role|opportunity|opening)\s+(?:at|with)\s+([A-Z][A-Za-z0-9 .,&'_-]{1,60}?)(?:[!.,;\n]|$)",
+        body_unwrapped,
+        flags=re.IGNORECASE,
+    )
+    if m_role_comp:
+        role_cand = _clean_entity(m_role_comp.group(1))
+        comp_cand = _clean_entity(m_role_comp.group(2))
+        if len(comp_cand) >= 2 and len(role_cand) >= 3:
+            return comp_cand, role_cand
+
+    m_comp_role = re.search(
+        r"(?:thank you|thanks)\s+for\s+(?:applying|your application|your interest)\s+(?:to|at|with|in)\s+"
+        r"([A-Z][A-Za-z0-9 .,&'_-]{1,60}?)\s+(?:for|as)\s+(?:the\s+)?([A-Za-z0-9 /&(),.-]{3,80}?)"
+        r"(?:\s+(?:position|role|opportunity|opening))?(?:[!.,;\n]|$)",
+        body_unwrapped,
+        flags=re.IGNORECASE,
+    )
+    if m_comp_role:
+        comp_cand = _clean_entity(m_comp_role.group(1))
+        role_cand = _clean_entity(m_comp_role.group(2))
+        if len(comp_cand) >= 2 and len(role_cand) >= 3:
+            return comp_cand, role_cand
+
     return None, None
 
 
