@@ -883,10 +883,10 @@ _SHARED_ATS_DOMAINS = (
 
 
 def _extract_brand_parts(company: str) -> List[str]:
-    """Extract distinct sub-brand names from multi-brand labels like 'Brand A / Brand B' or 'App (ParentCo)'."""
+    """Extract distinct sub-brand names from multi-brand labels like 'Brand A / Brand B', 'App (ParentCo)', or 'Org - Acronym'."""
     parts: List[str] = []
     seen = set()
-    for raw_part in re.split(r"[/|()]+", company or ""):
+    for raw_part in re.split(r"[/|()]+|\s+[-–—]\s+", company or ""):
         clean = raw_part.strip(" ,.-").lower()
         if not clean or len(clean) < 4 or clean in _BRAND_STOPWORDS:
             continue

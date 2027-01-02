@@ -1282,6 +1282,19 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual(comp, "Southern New Hampshire University")
         self.assertEqual(role, "AI Solutions Partner")
 
+        # Multi-brand spaced-dash company name ("The AI Education Project - aiEDU") matches emails for either brand part
+        apps = [{"slug": "the-ai-education-project-aiedu-senior-lead", "company": "The AI Education Project - aiEDU", "role": "Senior Lead, Technology and Systems", "status": "Applied"}]
+        matched = gmail_sync.match_email_to_existing_app(
+            {
+                "subject": "Thank you for applying to The AI Education Project",
+                "from": "no-reply@us.greenhouse-mail.io",
+                "body": "Thank you for applying to the Senior Lead, Technology and Systems role here at The AI Education Project!",
+            },
+            apps,
+        )
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["slug"], "the-ai-education-project-aiedu-senior-lead")
+
         # 3. Backward status downgrades must be blocked so stale emails never overwrite active stages
         self.assertFalse(gmail_sync.should_advance_status("Interviewing", "Applied"))
         self.assertFalse(gmail_sync.should_advance_status("Offer", "Tailoring"))
